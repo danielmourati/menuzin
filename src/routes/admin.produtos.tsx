@@ -200,7 +200,7 @@ function ProductsPage() {
   const [inlineGroupRequired, setInlineGroupRequired] = useState(false);
   const [inlineGroupMin, setInlineGroupMin] = useState(0);
   const [inlineGroupMax, setInlineGroupMax] = useState(1);
-  const [inlineOptions, setInlineOptions] = useState<{ id?: string; name: string; price: number }[]>([]);
+  const [inlineOptions, setInlineOptions] = useState<{ id?: string; name: string; price: number; active: boolean }[]>([]);
   const [deletedOptionIds, setDeletedOptionIds] = useState<string[]>([]);
   const [newOptName, setNewOptName] = useState("");
   const [newOptPrice, setNewOptPrice] = useState(0);
@@ -209,7 +209,7 @@ function ProductsPage() {
 
   const handleAddInlineOpt = () => {
     if (!newOptName.trim()) return;
-    setInlineOptions((prev) => [...prev, { name: newOptName.trim(), price: newOptPrice }]);
+    setInlineOptions((prev) => [...prev, { name: newOptName.trim(), price: newOptPrice, active: true }]);
     setNewOptName("");
     setNewOptPrice(0);
     setTimeout(() => inlineOptInputRef.current?.focus(), 50);
@@ -700,7 +700,7 @@ function ProductsPage() {
     setInlineGroupRequired(g.required);
     setInlineGroupMin(g.min_select);
     setInlineGroupMax(g.max_select);
-    setInlineOptions(g.options.map((o) => ({ id: o.id, name: o.name, price: Number(o.price) })));
+    setInlineOptions(g.options.map((o) => ({ id: o.id, name: o.name, price: Number(o.price), active: o.active !== false })));
     setDeletedOptionIds([]);
     setNewOptName("");
     setNewOptPrice(0);
@@ -761,7 +761,7 @@ function ProductsPage() {
             group_id: resGroup.id,
             name: opt.name,
             price: opt.price,
-            active: true,
+            active: opt.active,
             sort_order: i,
           },
         });
@@ -1635,9 +1635,27 @@ function ProductsPage() {
               )}
               <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
                 {inlineOptions.map((opt, idx) => (
-                  <div key={opt.id || idx} className="flex items-center justify-between rounded-lg border px-3 py-1.5 text-xs bg-muted/30">
-                    <span className="font-medium">{opt.name}</span>
-                    <div className="flex items-center gap-1.5">
+                  <div
+                    key={opt.id || idx}
+                    className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs transition-opacity ${
+                      opt.active ? "bg-muted/30" : "bg-muted/15 opacity-60"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Switch
+                        checked={opt.active}
+                        onCheckedChange={(checked) =>
+                          setInlineOptions((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, active: checked } : item)),
+                          )
+                        }
+                        aria-label={opt.active ? `Desativar ${opt.name}` : `Ativar ${opt.name}`}
+                        title={opt.active ? "Ativo (clique para desativar)" : "Inativo (clique para ativar)"}
+                        className="scale-75 origin-left shrink-0"
+                      />
+                      <span className={`font-medium truncate ${opt.active ? "" : "line-through text-muted-foreground"}`}>{opt.name}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <span className="text-muted-foreground font-semibold">{opt.price > 0 ? brl(opt.price) : "Grátis"}</span>
                       <Button
                         type="button"

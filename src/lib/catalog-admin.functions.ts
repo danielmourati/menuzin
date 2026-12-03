@@ -136,12 +136,12 @@ export const listMyProducts = createServerFn({ method: "POST" })
     const productIds = (products ?? []).map((p) => p.id as string);
     const { addons, sizes, flavors } = await loadProductDetails(sb, productIds);
 
-    const { data: groupsRaw } = await sb.from("addon_groups").select("*").eq("tenant_id", tenantId).order("sort_order", { ascending: true }).order("created_at", { ascending: true });
+    const { data: groupsRaw } = await sb.from("addon_groups").select("*").eq("tenant_id", tenantId).eq("active", true).order("sort_order", { ascending: true }).order("created_at", { ascending: true });
     const groups = (groupsRaw ?? []) as any[];
     const groupIds = groups.map(g => g.id);
 
     const [{ data: opts }, { data: targets }] = await Promise.all([
-      groupIds.length ? supabaseAdmin.from("addon_options").select("*").in("group_id", groupIds).order("sort_order", { ascending: true }).order("created_at", { ascending: true }) : Promise.resolve({ data: [] }),
+      groupIds.length ? supabaseAdmin.from("addon_options").select("*").in("group_id", groupIds).eq("active", true).order("sort_order", { ascending: true }).order("created_at", { ascending: true }) : Promise.resolve({ data: [] }),
       groupIds.length ? supabaseAdmin.from("addon_group_targets").select("*").in("group_id", groupIds) : Promise.resolve({ data: [] }),
     ]);
 

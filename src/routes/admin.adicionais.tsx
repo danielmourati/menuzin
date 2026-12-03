@@ -36,7 +36,7 @@ export const Route = createFileRoute("/admin/adicionais")({
 });
 
 
-type DraftOption = { id?: string; name: string; price: number };
+type DraftOption = { id?: string; name: string; price: number; active: boolean };
 
 type GroupDraft = {
   id?: string;
@@ -97,7 +97,7 @@ function AdicionaisPage() {
 
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<GroupDraft | null>(null);
-  const [newOption, setNewOption] = useState<DraftOption>({ name: "", price: 0 });
+  const [newOption, setNewOption] = useState<DraftOption>({ name: "", price: 0, active: true });
   const [catSearch, setCatSearch] = useState("");
   const [prodSearch, setProdSearch] = useState("");
   const optInputRef = useRef<HTMLInputElement>(null);
@@ -148,7 +148,7 @@ function AdicionaisPage() {
             group_id: res.id,
             name: opt.name,
             price: opt.price,
-            active: true,
+            active: opt.active,
             sort_order: i,
           },
         });
@@ -176,7 +176,7 @@ function AdicionaisPage() {
 
   const openNew = () => {
     setDraft(emptyDraft());
-    setNewOption({ name: "", price: 0 });
+    setNewOption({ name: "", price: 0, active: true });
     setCatSearch("");
     setProdSearch("");
     setOpen(true);
@@ -194,9 +194,9 @@ function AdicionaisPage() {
       sort_order: g.sort_order,
       category_ids: g.targets.filter((t) => t.category_id).map((t) => t.category_id as string),
       product_ids: g.targets.filter((t) => t.product_id).map((t) => t.product_id as string),
-      options: g.options.map((o) => ({ id: o.id, name: o.name, price: o.price, sort_order: o.sort_order })),
+      options: g.options.map((o) => ({ id: o.id, name: o.name, price: o.price, active: o.active !== false })),
     });
-    setNewOption({ name: "", price: 0 });
+    setNewOption({ name: "", price: 0, active: true });
     setCatSearch("");
     setProdSearch("");
     setOpen(true);
@@ -219,7 +219,7 @@ function AdicionaisPage() {
           },
         });
         setDraft((prev) =>
-          prev ? { ...prev, options: [...prev.options, { id: res.id, name: optName, price: optPrice }] } : prev
+          prev ? { ...prev, options: [...prev.options, { id: res.id, name: optName, price: optPrice, active: true }] } : prev
         );
         qc.invalidateQueries({ queryKey: ["admin", "addon-groups"] });
       } catch (e: any) {
@@ -228,12 +228,53 @@ function AdicionaisPage() {
       }
     } else {
       setDraft((prev) =>
-        prev ? { ...prev, options: [...prev.options, { name: optName, price: optPrice }] } : prev
+        prev ? { ...prev, options: [...prev.options, { name: optName, price: optPrice, active: true }] } : prev
       );
     }
 
-    setNewOption({ name: "", price: 0 });
+    setNewOption({ name: "", price: 0, active: true });
     setTimeout(() => optInputRef.current?.focus(), 50);
+  };
+
+  const handleToggleOptionActive = async (index: number, nextActive: boolean) => {
+    if (!draft) return;
+    const target = draft.options[index];
+    if (!target) return;
+
+    setDraft((prev) =>
+      prev
+        ? {
+            ...prev,
+            options: prev.options.map((item, i) => (i === index ? { ...item, active: nextActive } : item)),
+          }
+        : prev,
+    );
+
+    if (target.id && draft.id) {
+      try {
+        await saveAddonOption({
+          data: {
+            id: target.id,
+            group_id: draft.id,
+            name: target.name,
+            price: target.price,
+            active: nextActive,
+            sort_order: index,
+          },
+        });
+        qc.invalidateQueries({ queryKey: ["admin", "addon-groups"] });
+      } catch (e: any) {
+        setDraft((prev) =>
+          prev
+            ? {
+                ...prev,
+                options: prev.options.map((item, i) => (i === index ? { ...item, active: !nextActive } : item)),
+              }
+            : prev,
+        );
+        toast.error(e?.message || "Erro ao atualizar status do adicional");
+      }
+    }
   };
 
   const handleRemoveOption = async (index: number, optId?: string) => {
@@ -273,7 +314,7 @@ function AdicionaisPage() {
     const trimmed = val.trim();
     const existingPrice = savedOptionsMap.get(trimmed);
     if (existingPrice !== undefined && newOption.price === 0) {
-      setNewOption({ name: val, price: existingPrice });
+      setNewOption({ name: val, price: existingPrice, active: true });
     } else {
       setNewOption({ ...newOption, name: val });
     }
@@ -285,7 +326,7 @@ function AdicionaisPage() {
     const existingNames = new Set(draft.options.map((o) => o.name.toLowerCase().trim()));
     const toAdd = sourceGroup.options
       .filter((o) => !existingNames.has(o.name.toLowerCase().trim()))
-      .map((o) => ({ name: o.name, price: o.price }));
+      .map((o) => ({ name: o.name, price: o.price, active: true }));
 
     if (toAdd.length === 0) {
       toast.info("Todas as opções dessa categoria já foram adicionadas.");
@@ -342,7 +383,7 @@ function AdicionaisPage() {
           },
         });
         setDraft((prev) =>
-          prev ? { ...prev, options: [...prev.options, { id: res.id, name: optName, price: optPrice }] } : prev
+          prev ? { ...prev, options: [...prev.options, { id: res.id, name: optName, price: optPrice, active: true }] } : prev
         );
         qc.invalidateQueries({ queryKey: ["admin", "addon-groups"] });
         toast.success(`"${optName}" adicionado!`);
@@ -351,7 +392,7 @@ function AdicionaisPage() {
       }
     } else {
       setDraft((prev) =>
-        prev ? { ...prev, options: [...prev.options, { name: optName, price: optPrice }] } : prev
+        prev ? { ...prev, options: [...prev.options, { name: optName, price: optPrice, active: true }] } : prev
       );
     }
   };
@@ -607,9 +648,25 @@ function AdicionaisPage() {
                     ) : (
                       <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
                         {draft.options.map((o, idx) => (
-                          <div key={o.id || idx} className="flex items-center justify-between rounded-lg border bg-muted/30 px-3 py-1.5">
-                            <span className="text-xs font-medium">{o.name}</span>
-                            <div className="flex items-center gap-1.5">
+                          <div
+                            key={o.id || idx}
+                            className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 transition-opacity ${
+                              o.active ? "bg-muted/30" : "bg-muted/15 opacity-60"
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Switch
+                                checked={o.active}
+                                onCheckedChange={(checked) => handleToggleOptionActive(idx, checked)}
+                                aria-label={o.active ? `Desativar ${o.name}` : `Ativar ${o.name}`}
+                                title={o.active ? "Ativo (clique para desativar)" : "Inativo (clique para ativar)"}
+                                className="scale-75 origin-left shrink-0"
+                              />
+                              <span className={`text-xs font-medium truncate ${o.active ? "" : "line-through text-muted-foreground"}`}>
+                                {o.name}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
                               <Badge variant={o.price > 0 ? "default" : "secondary"} className="text-[11px]">
                                 {o.price > 0 ? moneyBR(o.price) : "Grátis"}
                               </Badge>
