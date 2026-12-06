@@ -13,6 +13,7 @@ import { brl } from "@/lib/format";
 import type { Order } from "@/lib/domain-types";
 import type { OrderPaymentConfirmation } from "@/hooks/useOrdersRealtime";
 import {
+  AlertTriangle,
   Banknote,
   Check,
   CheckCircle2,
@@ -22,6 +23,7 @@ import {
   RefreshCw,
   Wallet,
 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 
 type AlternateMethod = "dinheiro" | "credito" | "debito" | "pix_manual";
 
@@ -75,13 +77,99 @@ export function FinalizeOrderPaymentModal({
   if (!order) return null;
 
   const requestedLabel = order.payment?.trim() || "Forma original do pedido";
+  const isRejected = order.paymentStatus === "rejected";
 
   const handleConfirm = () => {
+    if (isRejected) {
+      void onConfirm({ changed: false, rejected_no_charge: true });
+      return;
+    }
     void onConfirm({
       changed: mode === "changed",
       new_method: mode === "changed" ? newMethod : undefined,
     });
   };
+
+  if (isRejected) {
+    return (
+      <Dialog open={open} onOpenChange={(next) => !isPending && onOpenChange(next)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <AlertTriangle className="h-5 w-5 text-destructive" />
+              Finalizar pedido recusado — Pedido #{order.number}
+            </DialogTitle>
+            <DialogDescription>
+              Este pedido está com o pagamento recusado e será finalizado sem cobrança apenas para registro.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <div className="rounded-xl border bg-muted/30 p-3.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs text-muted-foreground">Cliente</p>
+                  <p className="font-semibold text-sm text-foreground truncate">
+                    {order.customerName || "Sem nome"}
+                  </p>
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="text-xs text-muted-foreground">Valor de referência</p>
+                  <p className="font-bold text-base text-muted-foreground line-through leading-tight">
+                    {brl(order.total)}
+                  </p>
+                </div>
+              </div>
+              <div className="border-t border-border/60 pt-2 flex flex-wrap items-center justify-between gap-1.5 text-xs">
+                <span className="text-muted-foreground">Pagamento:</span>
+                <span className="flex items-center gap-1.5 font-semibold text-foreground">
+                  <span>{requestedLabel}</span>
+                  <Badge variant="destructive" className="text-[10px]">
+                    Recusado
+                  </Badge>
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-3.5 text-xs space-y-1.5 text-foreground">
+              <p className="font-semibold text-destructive">
+                Sem cobrança e sem entrada no faturamento
+              </p>
+              <p className="text-muted-foreground leading-relaxed">
+                O pedido não entrará como venda normal nem será somado ao total do caixa ou das formas de pagamento.
+                Ele ficará registrado no turno do caixa (aberto e fechado) e no histórico apenas para consulta futura.
+              </p>
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2 sm:gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isPending}
+              onClick={() => onOpenChange(false)}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={isPending}
+              onClick={handleConfirm}
+              className="font-semibold"
+            >
+              {isPending ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : (
+                <Check className="mr-2 h-4 w-4" />
+              )}
+              Finalizar sem cobrança
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
+  }
 
   return (
     <Dialog open={open} onOpenChange={(next) => !isPending && onOpenChange(next)}>

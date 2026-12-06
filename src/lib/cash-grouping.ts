@@ -7,12 +7,14 @@ export const spMonthKey = (iso: string) => spDayKey(iso).slice(0, 7);
 
 export type MethodTotal = { label: string; count: number; total: number };
 
-/** Soma por forma de pagamento; cancelados ficam de fora. */
-export function summarizeByMethod(orders: { status: string; total: number | null; payment_label: string | null }[]) {
+/** Soma por forma de pagamento; cancelados e recusados ficam de fora. */
+export function summarizeByMethod(
+  orders: { status: string; payment_status?: string | null; total: number | null; payment_label: string | null }[],
+) {
   const map = new Map<string, MethodTotal>();
   let total = 0;
   for (const o of orders) {
-    if (o.status === "cancelado") continue;
+    if (o.status === "cancelado" || o.payment_status === "rejected") continue;
     const label = (o.payment_label || "Não informado").trim() || "Não informado";
     const cur = map.get(label) ?? { label, count: 0, total: 0 };
     cur.count += 1;

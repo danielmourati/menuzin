@@ -11,7 +11,7 @@ import {
 // separator removido — footer compacto usa gap em vez de divisor
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { brl, modeLabel, formatDateTime, whatsappOrderMessage } from "@/lib/format";
+import { brl, modeLabel, formatDateTime, whatsappOrderMessage, nextStatuses } from "@/lib/format";
 import { formatScheduledShort } from "@/lib/scheduling";
 import type { Order } from "@/lib/domain-types";
 import { parseAddonLabel } from "@/lib/product-selection";
@@ -105,7 +105,7 @@ export function OrderDetailsDrawer({
     lines.push(`Subtotal: ${brl(order.subtotal)}`);
     if (order.deliveryFee > 0) lines.push(`Taxa de Entrega: ${brl(order.deliveryFee)}`);
     lines.push(`*Total: ${brl(order.total)}*`);
-    lines.push(`Forma de Pagamento: ${order.payment} (${order.paymentStatus === "approved" ? "Aprovado" : "Pendente/Manual"})`);
+    lines.push(`Forma de Pagamento: ${order.payment} (${order.paymentStatus === "approved" ? "Aprovado" : order.paymentStatus === "rejected" ? "Recusado (sem cobrança)" : "Pendente/Manual"})`);
 
     navigator.clipboard.writeText(lines.join("\n")).then(() => {
       setCopied(true);
@@ -203,8 +203,14 @@ export function OrderDetailsDrawer({
                     <div className="flex justify-between"><span>Método</span><span className="font-semibold text-foreground uppercase">{order.payment}</span></div>
                     <div className="flex justify-between">
                       <span>Status do Pagamento</span>
-                      <span className="font-semibold text-foreground">
-                        {order.paymentStatus === "approved" ? "PAGO" : order.paymentStatus === "pending" ? "AGUARDANDO PAGAMENTO" : "PAGAR NA ENTREGA"}
+                      <span className={`font-semibold ${order.paymentStatus === "rejected" ? "text-destructive" : "text-foreground"}`}>
+                        {order.paymentStatus === "approved"
+                          ? "PAGO"
+                          : order.paymentStatus === "rejected"
+                            ? "RECUSADO (SEM COBRANÇA)"
+                            : order.paymentStatus === "pending"
+                              ? "AGUARDANDO PAGAMENTO"
+                              : "PAGAR NA ENTREGA"}
                       </span>
                     </div>
                     <CashChangeBadge order={order} />
@@ -315,6 +321,18 @@ export function OrderDetailsDrawer({
             <WhatsAppOrderActions order={order} storeName={storeName} />
           )}
           <div className="ml-auto flex flex-wrap items-center gap-2">
+            {order.paymentStatus === "rejected" &&
+              !["finalizado", "cancelado"].includes(order.status) &&
+              !nextStatuses(order.mode, order.status).includes("finalizado") && (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  onClick={() => onUpdateStatus("finalizado")}
+                  className="font-semibold"
+                >
+                  Finalizar (Recusado)
+                </Button>
+              )}
             <OrderStatusActions order={order} onUpdateStatus={onUpdateStatus} onCancel={onCancel} />
           </div>
         </div>

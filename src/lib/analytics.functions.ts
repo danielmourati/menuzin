@@ -53,12 +53,13 @@ export const getMyTenantAnalytics = createServerFn({ method: "POST" })
 
     // 1) Pedidos do tenant (use admin client porque a query inclui agregações)
     const { data: orders, error: oErr } = await supabaseAdmin
-      .from("orders").select("id, mode, status, total, created_at")
+      .from("orders").select("id, mode, status, payment_status, total, created_at")
       .eq("tenant_id", tenantId)
       .gte("created_at", monthStart.toISOString());
     if (oErr) throw new Error(oErr.message);
 
     const list = orders ?? [];
+    const billable = list.filter((o) => o.status !== "cancelado" && o.payment_status !== "rejected");
     const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
 
     // Salas por dia (últimos N dias)
@@ -67,7 +68,7 @@ export const getMyTenantAnalytics = createServerFn({ method: "POST" })
       const d = new Date(sinceDate); d.setDate(d.getDate() + i);
       buckets.set(dayKey(d), { day: DAY_LABELS[d.getDay()], vendas: 0, pedidos: 0 });
     }
-    for (const o of list) {
+    for (const o of billable) {
       const d = new Date(o.created_at as string);
       const k = dayKey(d);
       const slot = buckets.get(k);
@@ -80,14 +81,14 @@ export const getMyTenantAnalytics = createServerFn({ method: "POST" })
 
     // Por modalidade
     const modeCounts = new Map<string, number>();
-    for (const o of list) {
+    for (const o of billable) {
       modeCounts.set(o.mode as string, (modeCounts.get(o.mode as string) ?? 0) + 1);
     }
     const ordersByMode: ModeSlice[] = Array.from(modeCounts.entries())
       .map(([k, v]) => ({ name: MODE_LABELS[k] ?? k, value: v }));
 
     // Top produtos (últimos 30d)
-    const orderIds = list.map((o) => o.id as string);
+    const orderIds = billable.map((o) => o.id as string);
     let topProducts: TopProduct[] = [];
     if (orderIds.length) {
       const { data: items } = await supabaseAdmin
@@ -103,12 +104,13 @@ export const getMyTenantAnalytics = createServerFn({ method: "POST" })
     }
 
     const pendingCount = list.filter((o) => ["novo", "aceito", "preparo"].includes(o.status as string)).length;
-    const todayOrders = list.filter((o) => new Date(o.created_at as string) >= todayStart);
+    const todayOrders = billable.filter((o) => new Date(o.created_at as string) >= todayStart);
     const todayOrdersCount = todayOrders.length;
     const todayRevenue = todayOrders.reduce((s, o) => s + Number(o.total ?? 0), 0);
-    const monthRevenue = list.filter((o) => o.status === "finalizado").reduce((s, o) => s + Number(o.total ?? 0), 0);
-    const monthOrdersCount = list.length;
-    const avgTicket = monthOrdersCount > 0 ? monthRevenue / Math.max(1, list.filter((o) => o.status === "finalizado").length) : 0;
+    const monthFinalized = billable.filter((o) => o.status === "finalizado");
+    const monthRevenue = monthFinalized.reduce((s, o) => s + Number(o.total ?? 0), 0);
+    const monthOrdersCount = billable.length;
+    const avgTicket = monthFinalized.length > 0 ? monthRevenue / monthFinalized.length : 0;
 
     // Produtos ativos
     const { count: productsActive } = await supabaseAdmin

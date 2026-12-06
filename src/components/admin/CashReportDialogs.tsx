@@ -25,7 +25,7 @@ function Stat({ label, value, strong }: { label: string; value: string; strong?:
   );
 }
 
-type Filter = "todos" | "pendentes" | "cancelados";
+type Filter = "todos" | "pendentes" | "recusados" | "cancelados";
 
 export function OpenCashReportDialog({
   open, onOpenChange, mode,
@@ -41,7 +41,13 @@ export function OpenCashReportDialog({
   const r = q.data;
 
   const orders: OpenReportOrder[] = (r?.orders ?? []).filter((o) =>
-    filter === "todos" ? true : filter === "cancelados" ? o.status === "cancelado" : o.status !== "cancelado" && o.status !== "finalizado",
+    filter === "todos"
+      ? true
+      : filter === "cancelados"
+        ? o.status === "cancelado"
+        : filter === "recusados"
+          ? o.status !== "cancelado" && o.payment_status === "rejected"
+          : o.status !== "cancelado" && o.payment_status !== "rejected" && o.status !== "finalizado",
   );
 
   return (
@@ -82,6 +88,9 @@ export function OpenCashReportDialog({
                   : <Stat label="Vendido (Pix/cartão/outros)" value={brl(r.non_cash_sold)} strong />}
                 <Stat label={`Sangrias (${r.withdrawals_count})`} value={brl(r.withdrawals)} />
                 <Stat label={`Cancelados (${r.cancelled_count})`} value={r.cancelled_total != null ? brl(r.cancelled_total) : String(r.cancelled_count)} />
+                {r.rejected_count > 0 && (
+                  <Stat label={`Recusados (${r.rejected_count})`} value="Sem cobrança" />
+                )}
               </section>
 
               {r.can_see_cash && (
@@ -129,8 +138,8 @@ export function OpenCashReportDialog({
                   <section>
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                       <h3 className="text-sm font-bold">Pedidos do turno ({r.orders.length})</h3>
-                      <div className="flex gap-1">
-                        {(["todos", "pendentes", "cancelados"] as Filter[]).map((f) => (
+                      <div className="flex flex-wrap gap-1">
+                        {(["todos", "pendentes", "recusados", "cancelados"] as Filter[]).map((f) => (
                           <Button key={f} size="sm" variant={filter === f ? "default" : "outline"} className="h-8 capitalize" onClick={() => setFilter(f)}>
                             {f}
                           </Button>
@@ -143,10 +152,12 @@ export function OpenCashReportDialog({
                       <ul className="divide-y rounded-lg border text-sm">
                         {orders.map((o) => {
                           const cancelled = o.status === "cancelado";
+                          const rejected = !cancelled && o.payment_status === "rejected";
+                          const noCharge = cancelled || rejected;
                           return (
-                            <li key={o.id} className={`flex items-start justify-between gap-3 px-3 py-2 ${cancelled ? "bg-destructive/5" : ""}`}>
+                            <li key={o.id} className={`flex items-start justify-between gap-3 px-3 py-2 ${noCharge ? "bg-destructive/5" : ""}`}>
                               <div className="min-w-0">
-                                <p className={`font-semibold ${cancelled ? "line-through text-muted-foreground" : ""}`}>
+                                <p className={`font-semibold ${noCharge ? "line-through text-muted-foreground" : ""}`}>
                                   #{o.number} <span className="font-normal text-muted-foreground">· {fmtTime(o.created_at)} · {o.customer_name || "Sem nome"}</span>
                                 </p>
                                 <p className="text-xs text-muted-foreground">
@@ -154,11 +165,21 @@ export function OpenCashReportDialog({
                                   {o.is_cash && o.total != null && !o.no_change && o.change_for ? ` · nota de ${brl(o.change_for)}` : ""}
                                   {o.is_cash && o.total != null && o.no_change ? " · sem troco" : ""}
                                 </p>
-                                <Badge variant={cancelled ? "destructive" : "secondary"} className="mt-1 text-[10px]">{STATUS[o.status] ?? o.status}</Badge>
+                                <div className="mt-1 flex flex-wrap items-center gap-1">
+                                  <Badge variant={cancelled ? "destructive" : "secondary"} className="text-[10px]">{STATUS[o.status] ?? o.status}</Badge>
+                                  {rejected && (
+                                    <Badge variant="destructive" className="text-[10px]">Recusado · sem cobrança</Badge>
+                                  )}
+                                </div>
                               </div>
-                              <b className={`shrink-0 ${cancelled ? "line-through text-muted-foreground" : ""}`}>
-                                {o.total != null ? brl(o.total) : "oculto"}
-                              </b>
+                              <div className="shrink-0 text-right">
+                                <b className={`block ${noCharge ? "line-through text-muted-foreground" : ""}`}>
+                                  {o.total != null ? brl(o.total) : "oculto"}
+                                </b>
+                                {rejected && (
+                                  <span className="text-[10px] font-medium text-destructive">sem cobrança</span>
+                                )}
+                              </div>
                             </li>
                           );
                         })}

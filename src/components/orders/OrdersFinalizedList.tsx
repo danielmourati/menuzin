@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { brl, modeLabel, formatTime } from "@/lib/format";
 import { groupBy, spDayKey, dayLabel } from "@/lib/cash-grouping";
-import { Eye, ChevronDown, ChevronUp, CheckCircle2, XCircle, ChefHat } from "lucide-react";
+import { Eye, ChevronDown, ChevronUp, CheckCircle2, XCircle, ChefHat, AlertTriangle } from "lucide-react";
 import { PrintKitchenButton } from "./PrintKitchenButton";
 
 interface OrdersFinalizedListProps {
@@ -28,7 +28,15 @@ export function OrdersFinalizedList({ orders, onViewDetails }: OrdersFinalizedLi
   const groups = useMemo(() => {
     const term = norm(q.trim());
     const filtered = orders
-      .filter((o) => status === "all" || (status === "cancelado" ? o.status === "cancelado" : o.status !== "cancelado"))
+      .filter((o) =>
+        status === "all"
+          ? true
+          : status === "cancelado"
+            ? o.status === "cancelado"
+            : status === "recusado"
+              ? o.status !== "cancelado" && o.paymentStatus === "rejected"
+              : o.status !== "cancelado" && o.paymentStatus !== "rejected",
+      )
       .filter((o) => mode === "all" || o.mode === mode)
       .filter((o) => day === "all" || spDayKey(o.createdAt) === day)
       .filter((o) => !term || String(o.number).includes(term) || norm(o.customerName || "").includes(term))
@@ -60,6 +68,7 @@ export function OrdersFinalizedList({ orders, onViewDetails }: OrdersFinalizedLi
               <SelectContent>
                 <SelectItem value="all">Todas situações</SelectItem>
                 <SelectItem value="finalizado">Finalizados</SelectItem>
+                <SelectItem value="recusado">Recusados (sem cobrança)</SelectItem>
                 <SelectItem value="cancelado">Cancelados</SelectItem>
               </SelectContent>
             </Select>
@@ -90,7 +99,7 @@ export function OrdersFinalizedList({ orders, onViewDetails }: OrdersFinalizedLi
                   <AccordionTrigger className="px-3 py-2 hover:no-underline">
                     <span className="flex flex-1 items-center justify-between pr-2 text-sm">
                       <span className="font-semibold">{dayLabel(g.key)} <span className="text-xs font-normal text-muted-foreground">· {g.items.length} pedido(s)</span></span>
-                      <b className="text-primary">{brl(g.items.filter((o) => o.status !== "cancelado").reduce((a, o) => a + o.total, 0))}</b>
+                      <b className="text-primary">{brl(g.items.filter((o) => o.status !== "cancelado" && o.paymentStatus !== "rejected").reduce((a, o) => a + o.total, 0))}</b>
                     </span>
                   </AccordionTrigger>
                   <AccordionContent className="pb-0">
@@ -106,14 +115,24 @@ export function OrdersFinalizedList({ orders, onViewDetails }: OrdersFinalizedLi
                     <div className="divide-y">
                       {g.items.map((order) => {
                         const cancelled = order.status === "cancelado";
+                        const rejected = !cancelled && order.paymentStatus === "rejected";
                         return (
-                          <div key={order.id} className="flex items-center gap-3 px-3 py-2 text-sm hover:bg-muted/40 transition-colors">
-                            {cancelled ? <XCircle className="h-4 w-4 text-destructive shrink-0" /> : <CheckCircle2 className="h-4 w-4 text-success shrink-0" />}
+                          <div key={order.id} className={`flex items-center gap-3 px-3 py-2 text-sm hover:bg-muted/40 transition-colors ${rejected ? "bg-destructive/5" : ""}`}>
+                            {cancelled ? (
+                              <XCircle className="h-4 w-4 text-destructive shrink-0" />
+                            ) : rejected ? (
+                              <AlertTriangle className="h-4 w-4 text-destructive shrink-0" />
+                            ) : (
+                              <CheckCircle2 className="h-4 w-4 text-success shrink-0" />
+                            )}
                             <span className="font-bold text-foreground w-14 shrink-0">#{order.number}</span>
-                            <span className="font-medium text-foreground truncate flex-1 min-w-0" title={order.customerName}>{order.customerName || "Sem nome"}</span>
+                            <span className="font-medium text-foreground truncate flex-1 min-w-0 flex items-center gap-1.5" title={order.customerName}>
+                              <span className={`truncate ${cancelled || rejected ? "text-muted-foreground" : ""}`}>{order.customerName || "Sem nome"}</span>
+                              {rejected && <Badge variant="destructive" className="text-[10px] px-1.5 py-0 shrink-0">Recusado</Badge>}
+                            </span>
                             <span className="hidden sm:inline-block text-xs text-muted-foreground shrink-0 w-24 truncate">{modeLabel[order.mode]}</span>
                             <span className="hidden md:inline-block text-xs text-muted-foreground shrink-0 w-14">{formatTime(order.createdAt)}</span>
-                            <span className="font-semibold text-primary shrink-0 w-20 text-right">{brl(order.total)}</span>
+                            <span className={`font-semibold shrink-0 w-20 text-right ${cancelled || rejected ? "line-through text-muted-foreground" : "text-primary"}`}>{brl(order.total)}</span>
                             <span className="flex w-[7.5rem] shrink-0 justify-end gap-1">
                               <PrintKitchenButton order={order} size="icon" variant="ghost" className="h-8 w-8 shrink-0" />
                               <Button variant="outline" size="sm" onClick={() => onViewDetails(order)} className="h-8 px-2 text-xs shrink-0">

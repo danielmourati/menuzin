@@ -50,6 +50,12 @@ const parseMoney = (s: string) => {
   return Number.isFinite(n) ? n : NaN;
 };
 const fmtDate = (s: string) => new Date(s).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+const fmtTime = (s: string) => new Date(s).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+const ORDER_MODE_LABEL: Record<string, string> = { entrega: "Entrega", retirada: "Retirada", consumo_local: "Local" };
+const ORDER_STATUS_LABEL: Record<string, string> = {
+  novo: "Novo", aceito: "Aceito", preparo: "Em preparo", saiu_entrega: "Saiu p/ entrega",
+  pronto_retirada: "Pronto p/ retirada", servido: "Servido", finalizado: "Finalizado", cancelado: "Cancelado",
+};
 
 type CloseResult = Awaited<ReturnType<typeof closeCashSession>>;
 
@@ -111,6 +117,7 @@ function CashPage() {
   const [counted, setCounted] = useState("");
   const [closeOpen, setCloseOpen] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [closedOrdersFilter, setClosedOrdersFilter] = useState<"todos" | "recusados" | "cancelados">("todos");
   const [reportMode, setReportMode] = useState<"summary" | "full" | null>(null);
   const [result, setResult] = useState<CloseResult | null>(null);
   const [feeDriver, setFeeDriver] = useState<{ id: string; name: string; total: number } | null>(null);
@@ -378,7 +385,7 @@ function CashPage() {
 
         {(data?.history?.length ?? 0) > 0 && <ShiftHistory history={data!.history} onOpen={setDetailId} />}
 
-        <Dialog open={!!detailId} onOpenChange={(openDialog) => { if (!openDialog) setDetailId(null); }}>
+        <Dialog open={!!detailId} onOpenChange={(openDialog) => { if (!openDialog) { setDetailId(null); setClosedOrdersFilter("todos"); } }}>
           <DialogContent className="max-h-[92dvh] w-[calc(100%-1rem)] max-w-6xl overflow-y-auto p-0 sm:w-full">
             <DialogHeader className="border-b px-5 py-4 pr-12">
               <DialogTitle>Detalhes do turno</DialogTitle>
@@ -444,7 +451,7 @@ function CashPage() {
                     ))}
                     <div className="flex justify-between gap-3 bg-muted/30 px-4 py-3 font-bold"><span>Total geral do turno</span><span>{brl(detailQ.data.payments.total)}</span></div>
                   </div>
-                  <p className="mt-2 text-xs text-muted-foreground">Todas as formas de pagamento, sem pedidos cancelados.</p>
+                  <p className="mt-2 text-xs text-muted-foreground">Todas as formas de pagamento, sem pedidos cancelados ou recusados.</p>
                 </section>
 
                 <section>
@@ -539,6 +546,97 @@ function CashPage() {
                       ))}
                     </div>
                   )}
+                </section>
+
+                <section className="min-w-0 lg:col-span-2 lg:border-t lg:pt-5">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold">
+                      Pedidos do turno ({detailQ.data.orders.length})
+                      {detailQ.data.rejected_count > 0 && (
+                        <span className="ml-2 text-xs font-medium text-destructive">
+                          · {detailQ.data.rejected_count} recusado(s) sem cobrança
+                        </span>
+                      )}
+                    </h3>
+                    <div className="flex flex-wrap gap-1">
+                      {(["todos", "recusados", "cancelados"] as const).map((f) => (
+                        <Button
+                          key={f}
+                          size="sm"
+                          variant={closedOrdersFilter === f ? "default" : "outline"}
+                          className="h-7 px-2.5 text-xs capitalize"
+                          onClick={() => setClosedOrdersFilter(f)}
+                        >
+                          {f === "recusados"
+                            ? `Recusados (${detailQ.data.rejected_count})`
+                            : f === "cancelados"
+                              ? `Cancelados (${detailQ.data.cancelled_count})`
+                              : `Todos (${detailQ.data.orders.length})`}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                  {(() => {
+                    const filteredOrders = detailQ.data.orders.filter((o) =>
+                      closedOrdersFilter === "todos"
+                        ? true
+                        : closedOrdersFilter === "recusados"
+                          ? o.status !== "cancelado" && o.payment_status === "rejected"
+                          : o.status === "cancelado",
+                    );
+                    if (filteredOrders.length === 0) {
+                      return (
+                        <p className="rounded-lg border px-4 py-4 text-center text-sm text-muted-foreground">
+                          Nenhum pedido neste filtro.
+                        </p>
+                      );
+                    }
+                    return (
+                      <ul className="max-h-80 divide-y overflow-y-auto rounded-lg border text-sm">
+                        {filteredOrders.map((o) => {
+                          const cancelled = o.status === "cancelado";
+                          const rejected = !cancelled && o.payment_status === "rejected";
+                          const noCharge = cancelled || rejected;
+                          return (
+                            <li
+                              key={o.id}
+                              className={`flex items-start justify-between gap-3 px-3.5 py-2.5 ${noCharge ? "bg-destructive/5" : ""}`}
+                            >
+                              <div className="min-w-0">
+                                <p className={`font-semibold ${noCharge ? "line-through text-muted-foreground" : ""}`}>
+                                  #{o.number}{" "}
+                                  <span className="font-normal text-muted-foreground">
+                                    · {fmtTime(o.created_at)} · {o.customer_name || "Sem nome"}
+                                  </span>
+                                </p>
+                                <p className="text-xs text-muted-foreground">
+                                  {ORDER_MODE_LABEL[o.mode] ?? o.mode} · {o.payment_label}
+                                </p>
+                                <div className="mt-1 flex flex-wrap items-center gap-1">
+                                  <Badge variant={cancelled ? "destructive" : "secondary"} className="text-[10px]">
+                                    {ORDER_STATUS_LABEL[o.status] ?? o.status}
+                                  </Badge>
+                                  {rejected && (
+                                    <Badge variant="destructive" className="text-[10px]">
+                                      Recusado · sem cobrança
+                                    </Badge>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="shrink-0 text-right">
+                                <b className={`block ${noCharge ? "line-through text-muted-foreground" : ""}`}>
+                                  {brl(o.total)}
+                                </b>
+                                {rejected && (
+                                  <span className="text-[10px] font-medium text-destructive">sem cobrança</span>
+                                )}
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    );
+                  })()}
                 </section>
               </div>
             ) : null}

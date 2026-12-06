@@ -17,6 +17,7 @@ export type DetailedOrderReportItem = {
   whatsapp: string;
   mode: string;
   status: string;
+  paymentStatus?: string;
   paymentLabel: string;
   total: number;
   itemsSummary?: string;
@@ -60,7 +61,7 @@ export const getBasicReports = createServerFn({ method: "POST" })
 
     const { data: orders, error } = await supabaseAdmin
       .from("orders")
-      .select("id, number, mode, status, total, payment_label, customer_name, whatsapp, created_at")
+      .select("id, number, mode, status, payment_status, total, payment_label, customer_name, whatsapp, created_at")
       .eq("tenant_id", tenantId)
       .gte("created_at", fromISO)
       .lte("created_at", toISO)
@@ -68,11 +69,11 @@ export const getBasicReports = createServerFn({ method: "POST" })
     if (error) throw new Error(error.message);
 
     const list = orders ?? [];
-    const finalized = list.filter((o) => o.status !== "cancelado");
+    const billable = list.filter((o) => o.status !== "cancelado" && o.payment_status !== "rejected");
 
-    const totalSales = finalized.reduce((s, o) => s + Number(o.total ?? 0), 0);
-    const ordersCount = list.length;
-    const averageTicket = finalized.length > 0 ? totalSales / finalized.length : 0;
+    const totalSales = billable.reduce((s, o) => s + Number(o.total ?? 0), 0);
+    const ordersCount = billable.length;
+    const averageTicket = billable.length > 0 ? totalSales / billable.length : 0;
 
     const byStatus = new Map<string, number>();
     for (const o of list) {
@@ -80,7 +81,7 @@ export const getBasicReports = createServerFn({ method: "POST" })
     }
 
     const byMode = new Map<string, { count: number; total: number }>();
-    for (const o of list) {
+    for (const o of billable) {
       const k = o.mode as string;
       const cur = byMode.get(k) ?? { count: 0, total: 0 };
       cur.count += 1;
@@ -89,7 +90,7 @@ export const getBasicReports = createServerFn({ method: "POST" })
     }
 
     const byPay = new Map<string, { count: number; total: number }>();
-    for (const o of list) {
+    for (const o of billable) {
       const k = ((o.payment_label as string) || "Não informado").trim() || "Não informado";
       const cur = byPay.get(k) ?? { count: 0, total: 0 };
       cur.count += 1;
@@ -100,6 +101,7 @@ export const getBasicReports = createServerFn({ method: "POST" })
     let topProducts: BasicReports["topProducts"] = [];
     const itemsByOrder = new Map<string, string[]>();
     const ids = list.map((o) => o.id as string);
+    const billableIds = new Set(billable.map((o) => o.id as string));
 
     if (ids.length) {
       const { data: items } = await supabaseAdmin
@@ -114,11 +116,13 @@ export const getBasicReports = createServerFn({ method: "POST" })
         const qty = Number(it.qty ?? 0);
         const rev = qty * Number(it.unit_price ?? 0);
 
-        // Top products accumulation
-        const cur = acc.get(name) ?? { qty: 0, revenue: 0 };
-        cur.qty += qty;
-        cur.revenue += rev;
-        acc.set(name, cur);
+        // Top products accumulation (somente pedidos faturáveis)
+        if (billableIds.has(orderId)) {
+          const cur = acc.get(name) ?? { qty: 0, revenue: 0 };
+          cur.qty += qty;
+          cur.revenue += rev;
+          acc.set(name, cur);
+        }
 
         // Items summary per order
         const existingSummary = itemsByOrder.get(orderId) ?? [];
@@ -140,6 +144,7 @@ export const getBasicReports = createServerFn({ method: "POST" })
       whatsapp: (o.whatsapp as string) || "",
       mode: (o.mode as string) || "entrega",
       status: (o.status as string) || "novo",
+      paymentStatus: (o.payment_status as string) || "manual",
       paymentLabel: ((o.payment_label as string) || "Não informado").trim() || "Não informado",
       total: Number(o.total ?? 0),
       itemsSummary: itemsByOrder.get(o.id as string)?.join(", ") || "",

@@ -423,6 +423,7 @@ const UpdateStatusInput = z.object({
     .object({
       changed: z.boolean(),
       new_method: z.enum(["dinheiro", "credito", "debito", "pix_manual"]).optional(),
+      rejected_no_charge: z.boolean().optional(),
     })
     .optional(),
 });
@@ -443,22 +444,31 @@ export const updateOrderStatus = createServerFn({ method: "POST" })
     }
     const patch: Record<string, unknown> = { status: data.new_status };
     let newPaymentLabel: string | null = null;
+    const finalizingRejected =
+      data.new_status === "finalizado" &&
+      prev?.payment_status === "rejected" &&
+      (data.payment_confirmation?.rejected_no_charge || !data.payment_confirmation?.changed);
 
     if (data.new_status === "aceito") patch.accepted_at = new Date().toISOString();
     if (data.new_status === "finalizado") {
       patch.completed_at = new Date().toISOString();
-      if (prev && prev.payment_status !== "approved") {
-        patch.payment_status = "approved";
-      }
-      if (prev && data.payment_confirmation?.changed && data.payment_confirmation.new_method) {
-        newPaymentLabel = buildOfflinePaymentLabel(prev.mode, data.payment_confirmation.new_method);
-        patch.payment_label = newPaymentLabel;
-        if (data.payment_confirmation.new_method === "dinheiro") {
-          patch.no_change = true;
-          patch.change_for = Number(prev.total ?? 0);
-        } else {
-          patch.no_change = false;
-          patch.change_for = null;
+      if (finalizingRejected) {
+        // Mantém pagamento como recusado — não contabiliza cobrança nem faturamento
+        patch.payment_status = "rejected";
+      } else {
+        if (prev && prev.payment_status !== "approved") {
+          patch.payment_status = "approved";
+        }
+        if (prev && data.payment_confirmation?.changed && data.payment_confirmation.new_method) {
+          newPaymentLabel = buildOfflinePaymentLabel(prev.mode, data.payment_confirmation.new_method);
+          patch.payment_label = newPaymentLabel;
+          if (data.payment_confirmation.new_method === "dinheiro") {
+            patch.no_change = true;
+            patch.change_for = Number(prev.total ?? 0);
+          } else {
+            patch.no_change = false;
+            patch.change_for = null;
+          }
         }
       }
     }
@@ -488,7 +498,9 @@ export const updateOrderStatus = createServerFn({ method: "POST" })
 
     let statusNote = data.note ?? null;
     if (data.new_status === "finalizado" && !statusNote) {
-      if (data.payment_confirmation?.changed && newPaymentLabel) {
+      if (finalizingRejected) {
+        statusNote = "Pedido finalizado sem cobrança — pagamento recusado (registrado no caixa para consulta)";
+      } else if (data.payment_confirmation?.changed && newPaymentLabel) {
         statusNote = `Pedido finalizado — recebido via ${newPaymentLabel}`;
       } else if (data.payment_confirmation) {
         statusNote = `Pedido finalizado — pagamento confirmado (${prev?.payment_label || "—"})`;

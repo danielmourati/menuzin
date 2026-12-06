@@ -46,7 +46,7 @@ async function computeSession(tenantId: string, session: { id: string; opened_at
   const until = session.closed_at ?? new Date().toISOString();
   const from = session.opened_at;
   const inWin = (t: string | null | undefined) => !!t && t >= from && t <= until;
-  const cols = "id, number, status, total, change_for, no_change, payment_label, driver_id, driver_name, mode, customer_name, created_at, completed_at, delivery_fee, delivery_fee_full, delivery_neighborhood_snapshot, address";
+  const cols = "id, number, status, payment_status, total, change_for, no_change, payment_label, driver_id, driver_name, mode, customer_name, created_at, completed_at, delivery_fee, delivery_fee_full, delivery_neighborhood_snapshot, address";
   const { data: dispatched } = await sb.from("order_status_history").select("order_id, created_at, orders!inner(tenant_id)")
     .eq("new_status", "saiu_entrega").eq("orders.tenant_id", tenantId).gte("created_at", from).lte("created_at", until);
   const dispatchedIds = [...new Set((dispatched ?? []).map((h) => h.order_id as string))];
@@ -64,7 +64,9 @@ async function computeSession(tenantId: string, session: { id: string; opened_at
   const orders = [...(baseOrders ?? []), ...((extraOrders ?? []) as typeof baseOrders & object)].filter((o) => {
     if (!o || seen.has(o.id)) return false; seen.add(o.id); return true;
   });
-  const cashOrders = orders.filter((o) => isCashLabel(o.payment_label) && o.status !== "cancelado");
+  const isNonBillable = (o: { status?: string | null; payment_status?: string | null }) =>
+    o.status === "cancelado" || o.payment_status === "rejected";
+  const cashOrders = orders.filter((o) => isCashLabel(o.payment_label) && !isNonBillable(o));
   // Venda conta no turno em que foi finalizada (pedidos antigos sem completed_at: pelo created_at).
   const finished = cashOrders.filter((o) => o.status === "finalizado" && (o.completed_at ? inWin(o.completed_at) : inWin(o.created_at)));
   const pending = cashOrders.filter((o) => o.status !== "finalizado" && inWin(o.created_at));
@@ -85,7 +87,7 @@ async function computeSession(tenantId: string, session: { id: string; opened_at
     }
     return cur;
   };
-  for (const o of (orders ?? []).filter((o) => o.mode === "entrega" && o.driver_id && o.status !== "cancelado")) {
+  for (const o of (orders ?? []).filter((o) => o.mode === "entrega" && o.driver_id && !isNonBillable(o))) {
     const cur = ensure(o.driver_id as string, o.driver_name);
     const isCash = isCashLabel(o.payment_label);
     const addr = (o.address ?? null) as { neighborhood?: string } | null;
@@ -121,10 +123,12 @@ async function computeSession(tenantId: string, session: { id: string; opened_at
     drivers: [...byDriver.values()],
     orders: orders.map((o) => ({
       id: o.id as string, number: o.number as number, status: o.status as string,
+      payment_status: ((o as { payment_status?: string | null }).payment_status ?? "manual") as string,
       total: Number(o.total), change_for: o.change_for == null ? null : Number(o.change_for),
       no_change: !!o.no_change, payment_label: (o.payment_label ?? "—") as string,
       mode: o.mode as string, customer_name: (o.customer_name ?? null) as string | null,
       created_at: o.created_at as string,
+      completed_at: (o.completed_at ?? null) as string | null,
     })),
   };
 }
@@ -213,7 +217,7 @@ export const getCashOverview = createServerFn({ method: "POST" })
       const all: { created_at: string; total: number | null }[] = [];
       for (let page = 0; page < 10; page++) {
         const { data: rows } = await sb.from("orders").select("created_at, total").eq("tenant_id", tenantId)
-          .neq("status", "cancelado").gte("created_at", minFrom).lte("created_at", maxTo)
+          .neq("status", "cancelado").neq("payment_status", "rejected").gte("created_at", minFrom).lte("created_at", maxTo)
           .order("created_at").range(page * 1000, page * 1000 + 999);
         all.push(...(rows ?? []));
         if (!rows || rows.length < 1000) break;
@@ -238,8 +242,8 @@ export const getCashOverview = createServerFn({ method: "POST" })
   });
 
 export type OpenReportOrder = {
-  id: string; number: number; status: string; total: number | null; change_for: number | null; no_change: boolean;
-  payment_label: string; is_cash: boolean; mode: string; customer_name: string | null; created_at: string;
+  id: string; number: number; status: string; payment_status: string; total: number | null; change_for: number | null; no_change: boolean;
+  payment_label: string; is_cash: boolean; mode: string; customer_name: string | null; created_at: string; completed_at: string | null;
 };
 
 // Relatório do turno aberto. Valores em dinheiro/esperado só vão ao dono/admin (fechamento cego).
@@ -259,8 +263,9 @@ export const getOpenCashReport = createServerFn({ method: "POST" })
     if (!session) throw new Error("Nenhum turno aberto.");
     const calc = await computeSession(tenantId, session);
 
-    const live = calc.orders.filter((o) => o.status !== "cancelado");
+    const live = calc.orders.filter((o) => o.status !== "cancelado" && o.payment_status !== "rejected");
     const cancelled = calc.orders.filter((o) => o.status === "cancelado");
+    const rejected = calc.orders.filter((o) => o.status !== "cancelado" && o.payment_status === "rejected");
     const pendingCount = live.filter((o) => o.status !== "finalizado").length;
     const groups = new Map<string, { label: string; is_cash: boolean; count: number; total: number }>();
     for (const o of live) {
@@ -275,12 +280,12 @@ export const getOpenCashReport = createServerFn({ method: "POST" })
     const nonCashSold = r2(live.filter((o) => !isCashLabel(o.payment_label)).reduce((s, o) => s + o.total, 0));
     const totalSold = r2(live.reduce((s, o) => s + o.total, 0));
     const orders: OpenReportOrder[] = [...calc.orders]
-      .sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
+      .sort((a, b) => ((a.completed_at ?? a.created_at) < (b.completed_at ?? b.created_at) ? 1 : -1))
       .map((o) => {
         const isCash = isCashLabel(o.payment_label);
         return {
-          id: o.id, number: o.number, status: o.status, mode: o.mode, customer_name: o.customer_name,
-          created_at: o.created_at, payment_label: o.payment_label, is_cash: isCash,
+          id: o.id, number: o.number, status: o.status, payment_status: o.payment_status, mode: o.mode, customer_name: o.customer_name,
+          created_at: o.created_at, completed_at: o.completed_at, payment_label: o.payment_label, is_cash: isCash,
           total: isCash && !canSeeCash ? null : o.total,
           change_for: isCash && !canSeeCash ? null : o.change_for,
           no_change: isCash && !canSeeCash ? false : o.no_change,
@@ -295,6 +300,8 @@ export const getOpenCashReport = createServerFn({ method: "POST" })
       pending_count: pendingCount,
       cancelled_count: cancelled.length,
       cancelled_total: canSeeCash ? r2(cancelled.reduce((s, o) => s + o.total, 0)) : null,
+      rejected_count: rejected.length,
+      rejected_total: canSeeCash ? r2(rejected.reduce((s, o) => s + o.total, 0)) : null,
       total_sold: canSeeCash ? totalSold : null,
       non_cash_sold: nonCashSold,
       cash_sales: canSeeCash ? calc.cashSales : null,
@@ -346,6 +353,25 @@ export const getClosedCashSessionDetail = createServerFn({ method: "POST" })
       })),
       drivers: calc.drivers,
       payments: summarizeByMethod(calc.orders.filter((o) => o.created_at >= session.opened_at && o.created_at <= (session.closed_at as string))),
+      rejected_count: calc.orders.filter((o) => o.status !== "cancelado" && o.payment_status === "rejected").length,
+      cancelled_count: calc.orders.filter((o) => o.status === "cancelado").length,
+      orders: [...calc.orders]
+        .sort((a, b) => ((a.completed_at ?? a.created_at) < (b.completed_at ?? b.created_at) ? 1 : -1))
+        .map((o) => ({
+          id: o.id,
+          number: o.number,
+          status: o.status,
+          payment_status: o.payment_status,
+          mode: o.mode,
+          customer_name: o.customer_name,
+          created_at: o.created_at,
+          completed_at: o.completed_at,
+          payment_label: o.payment_label,
+          is_cash: isCashLabel(o.payment_label),
+          total: o.total,
+          change_for: o.change_for,
+          no_change: o.no_change,
+        })),
     };
   });
 
@@ -385,7 +411,7 @@ export const getOffShiftDays = createServerFn({ method: "POST" })
     const sb = await admin();
     const since = new Date(Date.now() - 30 * 86400000).toISOString();
     const [{ data: orders }, { data: sessions }, { data: dismissed }] = await Promise.all([
-      sb.from("orders").select("created_at, total").eq("tenant_id", tenantId).neq("status", "cancelado").gte("created_at", since).limit(5000),
+      sb.from("orders").select("created_at, total").eq("tenant_id", tenantId).neq("status", "cancelado").neq("payment_status", "rejected").gte("created_at", since).limit(5000),
       sb.from("cash_sessions").select("opened_at, closed_at").eq("tenant_id", tenantId).gte("opened_at", new Date(Date.now() - 45 * 86400000).toISOString()),
       sb.from("cash_offshift_dismissals").select("day").eq("tenant_id", tenantId),
     ]);
@@ -432,7 +458,7 @@ export const createRetroactiveSession = createServerFn({ method: "POST" })
     const sb = await admin();
     const dayStart = new Date(`${data.day}T00:00:00Z`).getTime() + SP_OFFSET_MS;
     const { data: orders } = await sb.from("orders").select("created_at, total, payment_label")
-      .eq("tenant_id", tenantId).neq("status", "cancelado")
+      .eq("tenant_id", tenantId).neq("status", "cancelado").neq("payment_status", "rejected")
       .gte("created_at", new Date(dayStart).toISOString()).lt("created_at", new Date(dayStart + 30 * 3600000).toISOString())
       .order("created_at");
     const { data: sessions } = await sb.from("cash_sessions").select("opened_at, closed_at").eq("tenant_id", tenantId)

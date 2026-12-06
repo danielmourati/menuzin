@@ -107,9 +107,11 @@ function OrdersPage() {
         paymentConfirmation: confirmation,
       });
       toast.success(
-        confirmation.changed
-          ? `Pedido #${finalizeOrder.number} finalizado com atualização na forma de pagamento!`
-          : `Pedido #${finalizeOrder.number} finalizado e pagamento confirmado!`,
+        confirmation.rejected_no_charge
+          ? `Pedido #${finalizeOrder.number} finalizado sem cobrança (registrado no caixa para consulta).`
+          : confirmation.changed
+            ? `Pedido #${finalizeOrder.number} finalizado com atualização na forma de pagamento!`
+            : `Pedido #${finalizeOrder.number} finalizado e pagamento confirmado!`,
       );
       setFinalizeOrderId(null);
     } catch (err) {

@@ -22,6 +22,7 @@ export { playNotificationSound, stopNotificationSound } from "@/lib/order-alert-
 export type OrderPaymentConfirmation = {
   changed: boolean;
   new_method?: "dinheiro" | "credito" | "debito" | "pix_manual";
+  rejected_no_charge?: boolean;
 };
 
 const SEEN_ORDERS_STORAGE_KEY = "menuzin_seen_order_ids";
@@ -383,6 +384,9 @@ export function useOrdersRealtime() {
         });
         await refetch();
         queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+        queryClient.invalidateQueries({ queryKey: ["cash-overview"] });
+        queryClient.invalidateQueries({ queryKey: ["open-cash-report"] });
+        queryClient.invalidateQueries({ queryKey: ["closed-cash-session"] });
         notifyListeners();
       } catch (err) {
         console.error("Falha ao atualizar status:", err);

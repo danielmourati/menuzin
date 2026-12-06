@@ -11,6 +11,7 @@ export function canAdvanceOrder(
   paymentStatus: string | null | undefined,
 ): boolean {
   if (newStatus === "cancelado" || newStatus === "novo") return true;
+  if (newStatus === "finalizado" && paymentStatus === "rejected") return true;
   if (!isOnlinePaymentLabel(paymentLabel)) return true;
   return paymentStatus === "approved";
 }
