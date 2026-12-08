@@ -23,6 +23,9 @@ interface CancelOrderModalProps {
 }
 
 const CANCEL_REASONS = [
+  "Cliente não pagou",
+  "Cliente desistiu / não veio buscar",
+  "Cliente não recebeu a entrega",
   "Item fora de estoque / esgotado",
   "Endereço fora da área de entrega",
   "Estabelecimento muito sobrecarregado",
@@ -56,6 +59,16 @@ export function CancelOrderModal({ order, isOpen, onClose, onConfirm }: CancelOr
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4 py-2">
+          {["pronto_retirada", "saiu_entrega", "servido"].includes(order.status) && (
+            <Alert>
+              <AlertTriangle className="h-4 w-4" />
+              <AlertTitle className="font-bold">Pedido já preparado</AlertTitle>
+              <AlertDescription className="text-xs mt-1">
+                Ao cancelar, o pedido sai do faturamento, dos relatórios e do caixa do turno.
+              </AlertDescription>
+            </Alert>
+          )}
+
           {isOnlinePaymentApproved && (
             <Alert variant="destructive">
               <AlertTriangle className="h-4 w-4" />
