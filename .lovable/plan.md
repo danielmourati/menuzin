@@ -10,7 +10,7 @@ O botão "Cancelar" só aparece enquanto o pedido está em Novo, Aceito ou Em pr
    - "Cliente desistiu / não veio buscar"
    - "Cliente não recebeu a entrega"
 3. Nesses estados avançados, o modal mostra um aviso: o pedido sai do faturamento e do caixa; se havia Pix/cartão online aprovado, o reembolso deve ser feito no Mercado Pago.
-4. Pagamento pendente vira "não cobrado" ao cancelar; motivo e observação ficam no histórico do pedido (já funciona assim).
+4. Motivo e observação ficam no histórico do pedido (já funciona assim).
 5. Pedidos cancelados continuam fora do faturamento, relatórios e totais de turno (regra já existente).
 
 ## Fora do escopo
@@ -20,5 +20,5 @@ O botão "Cancelar" só aparece enquanto o pedido está em Novo, Aceito ou Em pr
 ## Detalhes técnicos
 - `src/lib/format.ts` `nextStatuses`: adicionar `"cancelado"` em `saiu_entrega`, `pronto_retirada` e `servido`.
 - `CancelOrderModal.tsx`: novos motivos e aviso condicional por status/pagamento aprovado.
-- `updateOrderStatus` (orders.functions.ts): ao cancelar com `payment_status` pendente, gravar `payment_status = 'rejected'`? — não; manter status de pagamento e só garantir exclusão via `status='cancelado'` (já excluído em caixa/relatórios).
+- `updateOrderStatus` já grava `cancelled_at`/`cancel_reason`; sem mudança no servidor. Caixa e relatórios já excluem `status='cancelado'`.
 - Teste em `tests/` para `nextStatuses` cobrindo cancelamento nos três estados.
