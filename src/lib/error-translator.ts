@@ -77,11 +77,13 @@ export function formatErrorMessage(error: unknown, defaultFallback?: string): st
     return "Seu e-mail ainda não foi confirmado. Verifique sua caixa de entrada (ou spam) para ativar a conta.";
   }
 
-  // 4. Senha fraca / curta
-  if (
-    /password should be at least|password is too short/i.test(message) ||
-    (/password/i.test(message) && /least|short|weak|character/i.test(message))
-  ) {
+  // 4a. Senha vazada / comum
+  if (/known to be weak|easy to guess|pwned/i.test(message)) {
+    return "Essa senha já apareceu em vazamentos de dados e é fácil de adivinhar. Escolha outra senha.";
+  }
+
+  // 4b. Senha curta
+  if (/password should be at least|password is too short/i.test(message)) {
     return "A senha deve conter no mínimo 8 caracteres para garantir a segurança da sua conta.";
   }
 
