@@ -13,7 +13,7 @@ import { OrdersRealtimeListener } from "@/components/orders/OrdersRealtimeListen
 import { GlobalPrintQueueServer } from "@/components/printer/GlobalPrintQueueServer";
 import { SupportChatWidget, openSupportChat } from "@/components/support/SupportChatWidget";
 import { useAuth } from "@/lib/auth-context";
-import { getMyTenant, claimNewTenant, updateMyTenant } from "@/lib/tenants.functions";
+import { getMyTenant, updateMyTenant } from "@/lib/tenants.functions";
 import { useActiveTenantId, clearActiveTenant } from "@/lib/active-tenant";
 import { computeStoreOpen } from "@/lib/store-hours";
 import { broadcastStoreSync } from "@/lib/store-realtime";
@@ -296,7 +296,7 @@ function AuthGate({ children }: { children: ReactNode }) {
     // Se o servidor confirma que existe um tenant vinculado, renderiza o painel
     // (o restante da app usa getMyTenant para resolver o tenant ativo).
     if (tenantProbe?.tenant) return <SubscriptionGuard pathname={pathname}>{children}</SubscriptionGuard>;
-    return <OnboardingClaim />;
+    return <NoTenantNotice />;
   }
   return <SubscriptionGuard pathname={pathname}>{children}</SubscriptionGuard>;
 }
@@ -333,87 +333,25 @@ function PlatformAdminEmptyState() {
   );
 }
 
-function OnboardingClaim() {
-  const { refresh } = useAuth();
+function NoTenantNotice() {
+  const { user, signOut } = useAuth();
   const navigate = useNavigate();
-  const [name, setName] = useState("");
-  const [slug, setSlug] = useState("");
-  const [whatsapp, setWhatsapp] = useState("");
-  const [city, setCity] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-
-  const slugify = (s: string) =>
-    s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-      .replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)+/g, "");
-
-  const onSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanWhatsapp = stripBrazilDdi(whatsapp);
-    if (cleanWhatsapp.length < 10) {
-      toast.error("Informe o WhatsApp com DDD (10 ou 11 dígitos).");
-      return;
-    }
-    setSubmitting(true);
-    try {
-      await claimNewTenant({ data: { slug, name, whatsapp: cleanWhatsapp, city } });
-      toast.success("Loja criada com sucesso!");
-      await refresh();
-      navigate({ to: "/admin/pedidos" });
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Falha ao criar loja");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   return (
-    <div className="grid min-h-screen place-items-center bg-muted/30 p-4">
-      <div className="w-full max-w-md rounded-2xl border bg-card p-6 shadow-[var(--shadow-soft)]">
-        <h1 className="text-xl font-bold">Vamos criar sua loja</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Configure as informações básicas para começar a receber pedidos.</p>
-        <form onSubmit={onSubmit} className="mt-5 space-y-4">
-          <div>
-            <Label>Nome da loja *</Label>
-            <Input value={name} onChange={(e) => { setName(e.target.value); if (!slug) setSlug(slugify(e.target.value)); }} required minLength={2} className="mt-1.5" />
-          </div>
-          <div>
-            <Label>Endereço público (slug) *</Label>
-            <div className="mt-1.5 flex items-center rounded-md border bg-background">
-              <span className="px-3 text-sm text-muted-foreground">menuzin.app/</span>
-              <input
-                value={slug}
-                onChange={(e) => setSlug(slugify(e.target.value))}
-                required pattern="[a-z0-9-]{2,60}"
-                className="h-10 flex-1 bg-transparent text-sm outline-none"
-              />
-            </div>
-          </div>
-          <div>
-            <Label>WhatsApp *</Label>
-            <div className="mt-1.5 flex">
-              <span className="inline-flex items-center rounded-l-md border border-r-0 bg-muted px-3 text-sm text-muted-foreground select-none">
-                +55
-              </span>
-              <Input
-                value={whatsapp}
-                onChange={(e) => setWhatsapp(maskPhone(e.target.value))}
-                placeholder="(86) 99999-9999"
-                inputMode="tel"
-                maxLength={15}
-                required
-                className="rounded-l-none"
-              />
-            </div>
-          </div>
-          <div>
-            <Label>Cidade *</Label>
-            <Input value={city} onChange={(e) => setCity(e.target.value)} required className="mt-1.5" />
-          </div>
-          <Button type="submit" className="h-11 w-full" disabled={submitting}>
-            {submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            Criar minha loja
+    <div className="grid min-h-screen place-items-center bg-background p-4">
+      <div className="w-full max-w-md rounded-2xl border bg-card p-6 text-center shadow-sm">
+        <h1 className="text-xl font-bold">Nenhuma loja vinculada</h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          A conta <strong className="text-foreground break-all">{user?.email ?? "atual"}</strong> não está vinculada a nenhuma loja.
+          Se você já tem uma loja, entre com o e-mail usado no cadastro dela.
+        </p>
+        <div className="mt-6 flex flex-col gap-2">
+          <Button onClick={async () => { await signOut(); navigate({ to: "/admin/login" }); }}>
+            Sair e entrar com outra conta
           </Button>
-        </form>
+          <Button variant="outline" asChild>
+            <Link to="/comece-agora">Criar uma loja nova</Link>
+          </Button>
+        </div>
       </div>
     </div>
   );
