@@ -197,6 +197,15 @@ export function buildReceipt(
   /* 3. Identificação do pedido + número (mesma linha) */
   const modeTitle = { entrega: "DELIVERY", retirada: "RETIRADA", consumo_local: "CONSUMO" }[order.mode];
   out.push(ESC_DOUBLE_SIZE + ESC_BOLD_ON + center(modeTitle, Math.floor(cols / 2)) + ESC_BOLD_OFF + ESC_NORMAL_SIZE);
+  if ((order.mode === "retirada" || order.mode === "consumo_local") && order.pickupLocation?.name) {
+    out.push(
+      ESC_DOUBLE_SIZE +
+        ESC_BOLD_ON +
+        center(stripAccents(order.pickupLocation.name).toUpperCase(), Math.floor(cols / 2)) +
+        ESC_BOLD_OFF +
+        ESC_NORMAL_SIZE,
+    );
+  }
   const shortId = order.id.replace(/-/g, "").slice(0, 8).toUpperCase();
   const idFmt = `${shortId.slice(0, 4)}.${shortId.slice(4, 8)}`;
   const numFmt = String(order.number).padStart(4, "0");
@@ -251,9 +260,18 @@ export function buildReceipt(
   /* 9. Info adicionais */
   if (order.scheduledFor) out.push(`AGENDADO PARA: ${formatScheduledShort(order.scheduledFor)}`);
   if (order.mode === "retirada") {
+    if (order.pickupLocation?.name) {
+      wrap(`Unidade: ${stripAccents(order.pickupLocation.name)}`, cols).forEach((l) => out.push(l));
+      if (order.pickupLocation.address) {
+        wrap(stripAccents(order.pickupLocation.address), cols - addonIndent.length).forEach((l) => out.push(addonIndent + l));
+      }
+    }
     const pick = order.pickupTime ? `Retirada: ${order.pickupTime}` : "Retirada no local";
     out.push(pick);
   } else if (order.mode === "consumo_local") {
+    if (order.pickupLocation?.name) {
+      wrap(`Unidade: ${stripAccents(order.pickupLocation.name)}`, cols).forEach((l) => out.push(l));
+    }
     if (order.table) out.push(`Mesa: ${order.table}`);
   } else if (order.mode === "entrega" && order.address) {
     out.push("Entrega:");

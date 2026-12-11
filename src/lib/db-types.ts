@@ -1,6 +1,21 @@
 // Tipos DTO compartilhados (do banco para o frontend). Espelham as colunas
 // das tabelas e são usados pelas server functions e componentes.
 
+export type DbPickupLocation = {
+  id: string;
+  name: string;
+  address: string;
+  reference?: string | null;
+  active: boolean;
+};
+
+export type DbOrderPickupLocation = {
+  id?: string;
+  name: string;
+  address: string;
+  reference?: string | null;
+};
+
 export type DbTenant = {
   id: string;
   slug: string;
@@ -32,6 +47,7 @@ export type DbTenant = {
   accepts_delivery: boolean;
   accepts_takeout: boolean;
   accepts_dinein: boolean;
+  pickup_locations?: DbPickupLocation[] | null;
   delivery_mode: "none" | "single" | "neighborhood" | "km";
   delivery_base_km?: number | null;
   delivery_fee_per_km?: number | null;
@@ -229,6 +245,7 @@ export type DbOrder = {
   total: number;
   address: Record<string, string> | null;
   table_label: string | null;
+  pickup_location?: DbOrderPickupLocation | null;
   pickup_time: string | null;
   scheduled_for?: string | null;
   source?: string | null;

@@ -1,5 +1,6 @@
 import type { DbOrder, DbOrderItem, DbHistoryRow, OrderStatus as DbOrderStatus } from "./db-types";
 import type { Order, OrderItem, OrderStatusHistoryEntry } from "./domain-types";
+import { normalizeOrderPickupLocation } from "./pickup-locations";
 
 export function dbHistoryToUi(rows: DbHistoryRow[]): OrderStatusHistoryEntry[] {
   return rows.map((r) => ({
@@ -46,6 +47,7 @@ export function dbOrderToUi(o: DbOrder, history: OrderStatusHistoryEntry[] = [])
     total: Number(o.total),
     address: o.address ?? undefined,
     table: o.table_label ?? undefined,
+    pickupLocation: normalizeOrderPickupLocation(o.pickup_location),
     pickupTime: o.pickup_time ?? undefined,
     scheduledFor: o.scheduled_for ?? null,
     source: o.source === "pdv" ? "pdv" : o.source === "ai_agent" ? "ai_agent" : "storefront",

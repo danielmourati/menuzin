@@ -10,7 +10,8 @@ import { listPublicDeliveryZones, resolveDeliveryFee } from "@/lib/delivery-zone
 import { lookupByCep } from "@/lib/viacep";
 import { readReceivePref, writeReceivePref, type ReceivePref } from "@/lib/receive-pref";
 import { brl } from "@/lib/format";
-import type { Tenant } from "@/lib/domain-types";
+import { getActivePickupLocations } from "@/lib/pickup-locations";
+import type { Tenant, PickupLocation } from "@/lib/domain-types";
 
 export function ReceiveModeBar({ tenant, variant = "bar" }: { tenant: Tenant; variant?: "bar" | "pill" }) {
   const slug = tenant.slug;
@@ -26,12 +27,13 @@ export function ReceiveModeBar({ tenant, variant = "bar" }: { tenant: Tenant; va
   }, [slug]);
 
   const storeAddr = `${tenant.address}${tenant.addressNumber ? ", " + tenant.addressNumber : ""}`;
+  const pickupUnits = getActivePickupLocations(tenant.pickupLocations);
   const isPresenca = tenant.plan !== "pro";
   const canDelivery = isPresenca || tenant.acceptsDelivery;
   const canTakeout = isPresenca || tenant.acceptsTakeout;
   const canDinein = isPresenca || tenant.acceptsDinein;
 
-  const choose = (mode: ReceivePref["mode"]) => {
+  const choose = (mode: ReceivePref["mode"], unit?: PickupLocation) => {
     setMenuOpen(false);
     if (mode === "entrega") {
       if (tenant.deliveryMode === "none") {
@@ -41,13 +43,23 @@ export function ReceiveModeBar({ tenant, variant = "bar" }: { tenant: Tenant; va
       setCalcOpen(true);
       return;
     }
-    writeReceivePref(slug, { mode });
+    writeReceivePref(slug, {
+      mode,
+      pickupLocationId: unit?.id ?? null,
+      pickupLocationName: unit?.name ?? null,
+      pickupLocationAddress: unit?.address ?? null,
+    });
   };
 
   const summary = (() => {
     if (!pref) return variant === "pill" ? "Calcular taxa e tempo" : "Calcular taxa e tempo de entrega";
-    if (pref.mode === "retirada") return `Retirar · ≈ ${tenant.takeoutTime || tenant.prepTime || "—"}`;
-    if (pref.mode === "consumo_local") return "Consumir no local";
+    if (pref.mode === "retirada") {
+      const unitPart = pref.pickupLocationName ? ` · ${pref.pickupLocationName}` : "";
+      return `Retirar${unitPart} · ≈ ${tenant.takeoutTime || tenant.prepTime || "—"}`;
+    }
+    if (pref.mode === "consumo_local") {
+      return pref.pickupLocationName ? `Local · ${pref.pickupLocationName}` : "Consumir no local";
+    }
     const parts = [pref.label || "Entregar"];
     if (pref.fee != null) parts.push(pref.fee > 0 ? brl(pref.fee) : "Grátis");
     if (tenant.deliveryTime && variant !== "pill") parts.push(`≈ ${tenant.deliveryTime}`);
@@ -84,10 +96,50 @@ export function ReceiveModeBar({ tenant, variant = "bar" }: { tenant: Tenant; va
             <ModeRow icon={<Bike className="h-6 w-6 text-primary" />} title="Entregar" active={pref?.mode === "entrega"} onClick={() => choose("entrega")} />
           )}
           {canTakeout && (
-            <ModeRow icon={<Home className="h-6 w-6" />} title="Retirar" subtitle={storeAddr} active={pref?.mode === "retirada"} onClick={() => choose("retirada")} />
+            pickupUnits.length >= 2 ? (
+              pickupUnits.map((unit) => (
+                <ModeRow
+                  key={`retirada-${unit.id}`}
+                  icon={<Home className="h-6 w-6" />}
+                  title={`Retirar · ${unit.name}`}
+                  badge={tenant.plan === "pro" && tenant.schedulingEnabled ? "Agendamento" : undefined}
+                  subtitle={unit.address}
+                  active={pref?.mode === "retirada" && pref?.pickupLocationId === unit.id}
+                  onClick={() => choose("retirada", unit)}
+                />
+              ))
+            ) : (
+              <ModeRow
+                icon={<Home className="h-6 w-6" />}
+                title={pickupUnits[0] ? `Retirar · ${pickupUnits[0].name}` : "Retirar"}
+                badge={tenant.plan === "pro" && tenant.schedulingEnabled ? "Agendamento" : undefined}
+                subtitle={pickupUnits[0]?.address || storeAddr}
+                active={pref?.mode === "retirada"}
+                onClick={() => choose("retirada", pickupUnits[0])}
+              />
+            )
           )}
           {canDinein && (
-            <ModeRow icon={<Utensils className="h-6 w-6" />} title="Consumir no local" subtitle={storeAddr} active={pref?.mode === "consumo_local"} onClick={() => choose("consumo_local")} />
+            pickupUnits.length >= 2 ? (
+              pickupUnits.map((unit) => (
+                <ModeRow
+                  key={`local-${unit.id}`}
+                  icon={<Utensils className="h-6 w-6" />}
+                  title={`Consumir · ${unit.name}`}
+                  subtitle={unit.address}
+                  active={pref?.mode === "consumo_local" && pref?.pickupLocationId === unit.id}
+                  onClick={() => choose("consumo_local", unit)}
+                />
+              ))
+            ) : (
+              <ModeRow
+                icon={<Utensils className="h-6 w-6" />}
+                title={pickupUnits[0] ? `Consumir · ${pickupUnits[0].name}` : "Consumir no local"}
+                subtitle={pickupUnits[0]?.address || storeAddr}
+                active={pref?.mode === "consumo_local"}
+                onClick={() => choose("consumo_local", pickupUnits[0])}
+              />
+            )
           )}
         </PopoverContent>
       </Popover>
@@ -96,12 +148,19 @@ export function ReceiveModeBar({ tenant, variant = "bar" }: { tenant: Tenant; va
   );
 }
 
-function ModeRow({ icon, title, subtitle, active, onClick }: { icon: React.ReactNode; title: string; subtitle?: string; active: boolean; onClick: () => void }) {
+function ModeRow({ icon, title, subtitle, badge, active, onClick }: { icon: React.ReactNode; title: string; subtitle?: string; badge?: string; active: boolean; onClick: () => void }) {
   return (
     <button type="button" onClick={onClick} className="flex w-full items-center gap-4 rounded-xl px-3 py-3 text-left hover:bg-muted/60">
       {icon}
       <span className="min-w-0 flex-1">
-        <span className="block font-bold">{title}</span>
+        <span className="flex flex-wrap items-center gap-1.5 font-bold">
+          <span>{title}</span>
+          {badge && (
+            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary">
+              {badge}
+            </span>
+          )}
+        </span>
         {subtitle && <span className="block truncate text-sm text-muted-foreground underline decoration-dotted underline-offset-4">{subtitle}</span>}
       </span>
       <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border-2 ${active ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}>

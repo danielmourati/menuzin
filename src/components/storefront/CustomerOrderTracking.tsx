@@ -124,7 +124,16 @@ function TrackingView({ order, tenant, slug }: { order: Order; tenant: Tenant; s
   const current = STEP_COPY[order.status] ?? STEP_COPY.novo;
   const progress = PROGRESS[order.status] ?? 15;
 
-  const modeTitle = order.mode === "entrega" ? "Entregar meu pedido" : order.mode === "retirada" ? "Retirar meu pedido" : "Consumir no local";
+  const modeTitle =
+    order.mode === "entrega"
+      ? "Entregar meu pedido"
+      : order.mode === "retirada"
+        ? order.pickupLocation?.name
+          ? `Retirar na unidade: ${order.pickupLocation.name}`
+          : "Retirar meu pedido"
+        : order.pickupLocation?.name
+          ? `Consumir na unidade: ${order.pickupLocation.name}`
+          : "Consumir no local";
   const addressLines =
     order.mode === "entrega" && order.address
       ? [
@@ -132,11 +141,16 @@ function TrackingView({ order, tenant, slug }: { order: Order; tenant: Tenant; s
           order.address.neighborhood ?? "",
           order.address.cep ? `CEP ${order.address.cep}` : "",
         ]
-      : [
-          `${tenant.address}${tenant.addressNumber ? ", " + tenant.addressNumber : ""}`,
-          tenant.neighborhood ?? "",
-          [tenant.city, tenant.state].filter(Boolean).join(", ") + (tenant.cep ? ` - ${tenant.cep}` : ""),
-        ];
+      : order.pickupLocation
+        ? [
+            order.pickupLocation.address,
+            order.pickupLocation.reference ? `Ref.: ${order.pickupLocation.reference}` : "",
+          ].filter(Boolean)
+        : [
+            `${tenant.address}${tenant.addressNumber ? ", " + tenant.addressNumber : ""}`,
+            tenant.neighborhood ?? "",
+            [tenant.city, tenant.state].filter(Boolean).join(", ") + (tenant.cep ? ` - ${tenant.cep}` : ""),
+          ];
 
   const forecast = (() => {
     if (order.scheduledFor) return new Date(order.scheduledFor);

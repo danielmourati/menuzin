@@ -51,6 +51,11 @@ export function buildKitchenTicket(
   out.push(ESC_BIG);
   if (order.editedAt) out.push(center("*ALTERADO*", bigCols));
   wrapIndent(KITCHEN_MODE_TITLE[order.mode], bigCols).forEach((l) => out.push(center(l, bigCols)));
+  if ((order.mode === "retirada" || order.mode === "consumo_local") && order.pickupLocation?.name) {
+    wrapIndent(stripAccents(order.pickupLocation.name).toUpperCase(), bigCols).forEach((l) =>
+      out.push(center(l, bigCols)),
+    );
+  }
   wrapIndent(`PEDIDO #${order.number}`, bigCols).forEach((l) => out.push(center(l, bigCols)));
   out.push(bigSep);
 

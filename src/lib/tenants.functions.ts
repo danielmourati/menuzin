@@ -86,6 +86,18 @@ const UpdateTenantInput = z.object({
   accepts_delivery: z.boolean().optional(),
   accepts_takeout: z.boolean().optional(),
   accepts_dinein: z.boolean().optional(),
+  pickup_locations: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(64),
+        name: z.string().min(1).max(80),
+        address: z.string().min(1).max(240),
+        reference: z.string().max(200).nullable().optional(),
+        active: z.boolean().default(true),
+      }),
+    )
+    .max(20)
+    .optional(),
   delivery_mode: z.enum(["none", "single", "neighborhood", "km"]).optional(),
   delivery_base_km: z.number().min(0).max(9999).nullable().optional(),
   delivery_fee_per_km: z.number().min(0).max(9999).nullable().optional(),

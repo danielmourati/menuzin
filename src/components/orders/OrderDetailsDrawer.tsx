@@ -76,6 +76,9 @@ export function OrderDetailsDrawer({
     } else if (order.mode === "consumo_local" && order.table) {
       lines.push(`Local: ${order.table}`);
     }
+    if ((order.mode === "retirada" || order.mode === "consumo_local") && order.pickupLocation?.name) {
+      lines.push(`Unidade: ${order.pickupLocation.name}${order.pickupLocation.address ? ` — ${order.pickupLocation.address}` : ""}`);
+    }
 
     lines.push("", "*Itens:*");
     order.items.forEach((item) => {
@@ -128,6 +131,11 @@ export function OrderDetailsDrawer({
           <DialogTitle className="text-xl font-bold">Pedido #{order.number}</DialogTitle>
           <DialogDescription className="flex flex-wrap items-center gap-2 mt-1">
             <Badge variant="secondary" className="font-semibold">{modeLabel[order.mode]}</Badge>
+            {(order.mode === "retirada" || order.mode === "consumo_local") && order.pickupLocation?.name && (
+              <Badge className="font-bold bg-primary text-primary-foreground uppercase tracking-wide">
+                Unidade: {order.pickupLocation.name}
+              </Badge>
+            )}
             {order.scheduledFor && <Badge className="font-semibold">Agendado {formatScheduledShort(order.scheduledFor)}</Badge>}
             <OrderStatusBadge status={order.status} />
             <PaymentStatusBadge status={order.paymentStatus} />
@@ -275,6 +283,23 @@ export function OrderDetailsDrawer({
                         <a href={getMapLink()} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline">
                           <MapPin className="h-3 w-3" /> Localização exata enviada pelo cliente (GPS)
                         </a>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {(order.mode === "retirada" || order.mode === "consumo_local") && order.pickupLocation?.name && (
+                  <div className="flex items-start gap-2 rounded-lg border border-primary/30 bg-primary/10 p-2.5 text-primary">
+                    <MapPin className="h-4 w-4 shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <p className="font-bold text-xs uppercase tracking-wide">
+                        {order.mode === "retirada" ? "Retirar na unidade" : "Consumo na unidade"}: {order.pickupLocation.name}
+                      </p>
+                      {order.pickupLocation.address && (
+                        <p className="text-xs text-foreground/90 mt-0.5">{order.pickupLocation.address}</p>
+                      )}
+                      {order.pickupLocation.reference && (
+                        <p className="text-[11px] text-muted-foreground mt-0.5">Ref: {order.pickupLocation.reference}</p>
                       )}
                     </div>
                   </div>

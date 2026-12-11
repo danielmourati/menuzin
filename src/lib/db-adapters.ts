@@ -1,5 +1,6 @@
 // Conversores entre tipos do banco e tipos de UI.
 import type { DbProduct, DbTenant } from "./db-types";
+import { normalizePickupLocations } from "./pickup-locations";
 import type {
   Product, ProductAddon, Tenant, Category,
   ProductSize, ProductFlavor, AddonGroup, AddonOption,
@@ -89,6 +90,7 @@ export function dbTenantToUi(t: DbTenant): Tenant {
     acceptsDelivery: t.accepts_delivery ?? true,
     acceptsTakeout: t.accepts_takeout ?? true,
     acceptsDinein: t.accepts_dinein ?? true,
+    pickupLocations: normalizePickupLocations(t.pickup_locations),
     prepTime: t.prep_time ?? "",
     deliveryTime: formatTimeRange(t.delivery_time_min, t.delivery_time_max),
     takeoutTime: formatTimeRange(t.takeout_time_min, t.takeout_time_max),

@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { brl } from "@/lib/format";
 import { toast } from "sonner";
+import { readCustomerProfile, writeCustomerProfile } from "@/lib/customer-profile";
 import type { CardPaymentData, PaymentStatus } from "@/lib/payment-types";
 
 interface CardCheckoutProps {
@@ -69,10 +70,10 @@ function loadMpSdk(): Promise<void> {
 
 export function CardCheckout({ amount, publicKey, onSubmit, onSuccess, onCancel }: CardCheckoutProps) {
   const [cardNumber, setCardNumber] = useState("");
-  const [cardholderName, setCardholderName] = useState("");
+  const [cardholderName, setCardholderName] = useState(() => readCustomerProfile()?.name ?? "");
   const [expiration, setExpiration] = useState("");
   const [cvv, setCvv] = useState("");
-  const [docNumber, setDocNumber] = useState("");
+  const [docNumber, setDocNumber] = useState(() => readCustomerProfile()?.cpf ?? "");
   const [installments, setInstallments] = useState("1");
   const [isLoading, setIsLoading] = useState(false);
   const [status, setStatus] = useState<PaymentStatus | "form">("form");
@@ -154,6 +155,8 @@ export function CardCheckout({ amount, publicKey, onSubmit, onSuccess, onCancel 
       toast.error("Informe o CPF do titular (11 dígitos).");
       return;
     }
+
+    writeCustomerProfile({ cpf: docNumber, name: cardholderName.trim() || undefined });
 
     setIsLoading(true);
     setStatus("processing");

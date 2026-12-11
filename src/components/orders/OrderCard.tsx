@@ -93,6 +93,11 @@ export function OrderCard({
       <div className="px-4 pt-3 pl-5 flex items-center gap-2 flex-wrap">
         <span className="font-extrabold text-sm text-foreground">#{order.number}</span>
         <Badge variant="outline" className="text-[10px] px-1.5 py-0 h-5">{modeLabel[order.mode]}</Badge>
+        {(order.mode === "retirada" || order.mode === "consumo_local") && order.pickupLocation?.name && (
+          <Badge className="text-[10px] px-2 py-0 h-5 bg-primary text-primary-foreground font-bold uppercase tracking-wide">
+            {order.pickupLocation.name}
+          </Badge>
+        )}
         {order.scheduledFor && (
           <Badge className="text-[10px] px-1.5 py-0 h-5">Agendado {formatScheduledShort(order.scheduledFor)}</Badge>
         )}
@@ -117,6 +122,15 @@ export function OrderCard({
             <span className="flex items-center gap-0.5 truncate min-w-0">
               <MapPin className="h-2.5 w-2.5 shrink-0" />
               <span className="truncate">{order.address.street}, {order.address.number}</span>
+            </span>
+          )}
+          {(order.mode === "retirada" || order.mode === "consumo_local") && order.pickupLocation?.name && (
+            <span className="flex items-center gap-0.5 font-semibold text-primary truncate min-w-0">
+              <MapPin className="h-2.5 w-2.5 shrink-0" />
+              <span className="truncate">
+                Unidade: {order.pickupLocation.name}
+                {order.pickupLocation.address ? ` — ${order.pickupLocation.address}` : ""}
+              </span>
             </span>
           )}
           {order.mode === "consumo_local" && order.table && (

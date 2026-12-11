@@ -6,10 +6,13 @@ import { useCustomerProfile } from "@/lib/customer-profile";
 import { useQuery } from "@tanstack/react-query";
 import { listCustomerOrders } from "@/lib/customers.functions";
 import { StorefrontOrdersDrawer } from "./StorefrontOrdersDrawer";
+import type { Product } from "@/lib/domain-types";
 
 type Props = {
   slug: string;
   onOpenCart: () => void;
+  products?: Product[];
+  canOrder?: boolean;
   /** Esconde a barra quando há checkout/cart drawer aberto para não duplicar CTA. */
   hidden?: boolean;
 };
@@ -42,7 +45,7 @@ function readLastOrder(slug: string): { id: string; number: number } | null {
   }
 }
 
-export function MobileBottomNav({ slug, onOpenCart, hidden = false }: Props) {
+export function MobileBottomNav({ slug, onOpenCart, products, canOrder = true, hidden = false }: Props) {
   const { count } = useCart();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const profile = useCustomerProfile();
@@ -146,6 +149,9 @@ export function MobileBottomNav({ slug, onOpenCart, hidden = false }: Props) {
         open={drawerOpen}
         onOpenChange={setDrawerOpen}
         slug={slug}
+        products={products}
+        canOrder={canOrder}
+        onOpenCart={onOpenCart}
       />
     </nav>
   );

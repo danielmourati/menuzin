@@ -8,6 +8,8 @@ export type CustomerAddress = {
   neighborhood?: string | null;
   complement?: string | null;
   reference?: string | null;
+  city?: string | null;
+  state?: string | null;
 };
 
 export type CustomerRow = {
@@ -134,22 +136,35 @@ export async function getCustomerByToken(phone: string, token: string): Promise<
   return (data as unknown as CustomerRow) ?? null;
 }
 
+export type CustomerOrderItemSummary = {
+  product_id: string | null;
+  name_snapshot: string;
+  qty: number;
+  unit_price: number;
+  addons: { name: string; price: number }[];
+  note: string | null;
+};
+
 export type CustomerOrderSummary = {
   id: string;
   number: number;
   status: string;
+  mode: "entrega" | "retirada" | "consumo_local";
+  payment_label: string;
+  pickup_location: { id?: string; name: string; address: string; reference?: string | null } | null;
   total: number;
   created_at: string;
   tenant_slug: string;
   tenant_name: string;
   tenant_logo_url: string | null;
   tenant_whatsapp: string | null;
+  items: CustomerOrderItemSummary[];
 };
 
 export async function listOrdersForCustomer(customerId: string, phone: string): Promise<CustomerOrderSummary[]> {
   const { data: orders } = await supabaseAdmin
     .from("orders")
-    .select("id, number, status, total, created_at, tenant_id, customer_id, whatsapp")
+    .select("*")
     .or(`customer_id.eq.${customerId},whatsapp.eq.${normalizePhone(phone)}`)
     .order("created_at", { ascending: false })
     .limit(20);
@@ -157,25 +172,64 @@ export async function listOrdersForCustomer(customerId: string, phone: string): 
   const rows = orders ?? [];
   if (!rows.length) return [];
 
+  const orderIds = rows.map((o) => o.id as string);
   const tenantIds = [...new Set(rows.map((o) => o.tenant_id as string))];
-  const { data: tenants } = await supabaseAdmin
-    .from("tenants")
-    .select("id, slug, name, logo_url, whatsapp")
-    .in("id", tenantIds);
+  const [{ data: tenants }, { data: itemRows }] = await Promise.all([
+    supabaseAdmin
+      .from("tenants")
+      .select("id, slug, name, logo_url, whatsapp")
+      .in("id", tenantIds),
+    supabaseAdmin
+      .from("order_items")
+      .select("order_id, product_id, name_snapshot, qty, unit_price, addons, note")
+      .in("order_id", orderIds),
+  ]);
   const byId = new Map((tenants ?? []).map((t) => [t.id as string, t]));
+  const itemsByOrder = new Map<string, CustomerOrderItemSummary[]>();
+  for (const it of itemRows ?? []) {
+    const oid = String(it.order_id);
+    const arr = itemsByOrder.get(oid) ?? [];
+    const rawAddons = Array.isArray(it.addons) ? (it.addons as { name?: string; price?: number }[]) : [];
+    arr.push({
+      product_id: (it.product_id as string | null) ?? null,
+      name_snapshot: String(it.name_snapshot ?? ""),
+      qty: Number(it.qty ?? 1),
+      unit_price: Number(it.unit_price ?? 0),
+      addons: rawAddons.map((a) => ({ name: String(a?.name ?? ""), price: Number(a?.price ?? 0) })),
+      note: (it.note as string | null) ?? null,
+    });
+    itemsByOrder.set(oid, arr);
+  }
 
   return rows.map((o) => {
     const t = byId.get(o.tenant_id as string);
+    const rawPickup = (o as { pickup_location?: unknown }).pickup_location;
+    const pickup =
+      rawPickup && typeof rawPickup === "object" && typeof (rawPickup as { name?: unknown }).name === "string"
+        ? {
+            id: typeof (rawPickup as { id?: unknown }).id === "string" ? (rawPickup as { id: string }).id : undefined,
+            name: String((rawPickup as { name: string }).name),
+            address: String((rawPickup as { address?: string }).address ?? ""),
+            reference:
+              typeof (rawPickup as { reference?: unknown }).reference === "string"
+                ? (rawPickup as { reference: string }).reference
+                : null,
+          }
+        : null;
     return {
       id: o.id as string,
       number: Number(o.number),
       status: String(o.status),
+      mode: (o.mode === "retirada" || o.mode === "consumo_local" ? o.mode : "entrega") as "entrega" | "retirada" | "consumo_local",
+      payment_label: String(o.payment_label ?? ""),
+      pickup_location: pickup,
       total: Number(o.total),
       created_at: String(o.created_at),
       tenant_slug: (t?.slug as string) ?? "",
       tenant_name: (t?.name as string) ?? "Loja",
       tenant_logo_url: (t?.logo_url as string) ?? null,
       tenant_whatsapp: (t?.whatsapp as string) ?? null,
+      items: itemsByOrder.get(o.id as string) ?? [],
     };
   });
 }

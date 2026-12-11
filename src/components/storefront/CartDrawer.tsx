@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, type ReactNode } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
-import { readCustomerProfile, writeCustomerProfile, clearCustomerProfile } from "@/lib/customer-profile";
+import { readCustomerProfile, writeCustomerProfile, clearCustomerProfile, rememberRecentOrder } from "@/lib/customer-profile";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { isValidCpf } from "@/lib/order-payment-gate";
@@ -83,14 +83,16 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { UpsellSuggestions } from "@/components/storefront/UpsellSuggestions";
-import type { Tenant } from "@/lib/domain-types";
+import type { Tenant, PickupLocation } from "@/lib/domain-types";
 import { ScheduleStep } from "@/components/storefront/ScheduleStep";
 import { formatScheduledLong } from "@/lib/scheduling";
-import { readReceivePref } from "@/lib/receive-pref";
+import { readReceivePref, writeReceivePref } from "@/lib/receive-pref";
+import { getActivePickupLocations } from "@/lib/pickup-locations";
 
 type Step =
   | "cart"
   | "mode"
+  | "mode-unit"
   | "mode-address"
   | "mode-table"
   | "payment-method"
@@ -188,6 +190,7 @@ export function CartDrawer({
   const [complement, setComplement] = useState("");
   const [reference, setReference] = useState("");
   const [table, setTable] = useState("");
+  const [pickupLocationId, setPickupLocationId] = useState<string | null>(null);
   const [city, setCity] = useState("");
   const [state, setState] = useState("");
   const [scheduledFor, setScheduledFor] = useState<string | null>(null);
@@ -212,23 +215,69 @@ export function CartDrawer({
 
   // Prefill from the universal customer profile (no account required)
   const [usingSavedProfile, setUsingSavedProfile] = useState(false);
+  const didSyncProfileRef = useRef(false);
   useEffect(() => {
-    if (!open) return;
-    const p = readCustomerProfile();
-    if (!p?.phone) return;
-    setUsingSavedProfile(true);
-    setName((v) => v || p.name || "");
-    setPhone((v) => v || maskPhone(p.phone));
-    const a = p.address;
-    if (a) {
-      setCep((v) => v || a.cep || "");
-      setStreet((v) => v || a.street || "");
-      setNumber((v) => v || a.number || "");
-      setNeighborhood((v) => v || a.neighborhood || "");
-      setComplement((v) => v || a.complement || "");
-      setReference((v) => v || a.reference || "");
-      setCity((v) => v || a.city || "");
-      setState((v) => v || a.state || "");
+    if (!open) {
+      didSyncProfileRef.current = false;
+      return;
+    }
+    const applyProfile = (p: ReturnType<typeof readCustomerProfile>) => {
+      if (!p) return;
+      if (p.phone || p.name || p.address?.street) setUsingSavedProfile(true);
+      if (p.name) setName((v) => v || p.name || "");
+      if (p.phone) setPhone((v) => v || maskPhone(p.phone));
+      if (p.email) setEmail((v) => v || p.email || "");
+      if (p.cpf) setDoc((v) => v || p.cpf || "");
+      const a = p.address;
+      if (a) {
+        setCep((v) => v || a.cep || p.cep || "");
+        setStreet((v) => v || a.street || "");
+        setNumber((v) => v || a.number || "");
+        setNeighborhood((v) => v || a.neighborhood || p.neighborhood || "");
+        setComplement((v) => v || a.complement || "");
+        setReference((v) => v || a.reference || "");
+        setCity((v) => v || a.city || p.city || "");
+        setState((v) => v || a.state || p.uf || "");
+        if (a.zoneId) setSelectedZoneId((v) => v ?? a.zoneId ?? null);
+      } else {
+        if (p.cep) setCep((v) => v || p.cep || "");
+        if (p.neighborhood) setNeighborhood((v) => v || p.neighborhood || "");
+        if (p.city) setCity((v) => v || p.city || "");
+        if (p.uf) setState((v) => v || p.uf || "");
+      }
+    };
+    const localProfile = readCustomerProfile();
+    applyProfile(localProfile);
+
+    // Sincroniza silenciosamente com o servidor quando o aparelho já tem phone + token
+    if (localProfile?.phone && localProfile?.token && !didSyncProfileRef.current) {
+      didSyncProfileRef.current = true;
+      void (async () => {
+        try {
+          const { getCustomerProfile } = await import("@/lib/customers.functions");
+          const res = await getCustomerProfile({
+            data: { phone: localProfile.phone, token: localProfile.token! },
+          });
+          if (res.customer) {
+            writeCustomerProfile({
+              id: res.customer.id,
+              phone: res.customer.phone,
+              token: res.customer.token,
+              name: res.customer.name,
+              email: res.customer.email,
+              cep: res.customer.cep,
+              city: res.customer.city,
+              uf: res.customer.uf,
+              neighborhood: res.customer.neighborhood,
+              address: res.customer.address ?? undefined,
+              ordersCount: res.customer.ordersCount,
+            });
+            applyProfile(readCustomerProfile());
+          }
+        } catch {
+          /* ignora erro de rede; usa cache local */
+        }
+      })();
     }
   }, [open]);
 
@@ -238,27 +287,29 @@ export function CartDrawer({
     const pref = readReceivePref(effectiveSlug);
     if (!pref) return;
     setMode((m) => m ?? pref.mode);
+    if ((pref.mode === "retirada" || pref.mode === "consumo_local") && pref.pickupLocationId) {
+      setPickupLocationId((cur) => cur ?? pref.pickupLocationId ?? null);
+    }
     if (pref.mode === "entrega") {
       if (pref.cep) {
-        // Endereço calculado na loja é a escolha mais recente: tem prioridade.
-        const savedCep = (readCustomerProfile()?.address?.cep ?? "").replace(/\D/g, "");
-        const sameCep = savedCep === pref.cep.replace(/\D/g, "");
-        setCep(pref.cep);
-        if (pref.street) setStreet(pref.street);
-        if (pref.neighborhood) setNeighborhood(pref.neighborhood);
-        if (pref.city) setCity(pref.city);
-        if (pref.state) setState(pref.state);
-        if (!sameCep) {
-          setNumber("");
-          setComplement("");
-          setReference("");
+        const savedProfile = readCustomerProfile();
+        const savedCep = (savedProfile?.address?.cep ?? "").replace(/\D/g, "");
+        const prefCep = pref.cep.replace(/\D/g, "");
+        const sameCep = savedCep === prefCep;
+        setCep((v) => v || pref.cep!);
+        if (pref.street) setStreet((v) => v || pref.street!);
+        if (pref.neighborhood) setNeighborhood((v) => v || pref.neighborhood!);
+        if (pref.city) setCity((v) => v || pref.city!);
+        if (pref.state) setState((v) => v || pref.state!);
+        if (!sameCep && !savedCep) {
+          setNumber((v) => v);
         }
       } else if (pref.neighborhood) {
         setNeighborhood((v) => v || pref.neighborhood!);
       }
       if (pref.zoneId) setSelectedZoneId((v) => v ?? pref.zoneId!);
     }
-  }, [open, effectiveSlug, step]);
+  }, [open, effectiveSlug]);
 
   // Se um método foi desligado pela loja, desfaz a escolha antiga
   useEffect(() => {
@@ -285,6 +336,9 @@ export function CartDrawer({
     setUsingSavedProfile(false);
     setName("");
     setPhone("");
+    setEmail("");
+    setDoc("");
+    setPickupLocationId(null);
     setCep("");
     setStreet("");
     setNumber("");
@@ -293,7 +347,6 @@ export function CartDrawer({
     setReference("");
     setCity("");
     setState("");
-    // toast.success("Dados salvos removidos deste dispositivo");
   };
 
   // Fetch settings for tenant
@@ -317,10 +370,16 @@ export function CartDrawer({
     accepts_delivery?: boolean | null;
     accepts_takeout?: boolean | null;
     accepts_dinein?: boolean | null;
+    pickup_locations?: unknown;
     delivery_mode?: "none" | "single" | "neighborhood" | "km" | null;
   };
   const tenant = (storefrontTenant ?? tenantData?.tenant ?? null) as TenantLike | null;
   const tenantAddress = tenant?.address ?? "";
+  const activePickupUnits = getActivePickupLocations(tenant?.pickupLocations ?? tenant?.pickup_locations);
+  const selectedPickupUnit =
+    activePickupUnits.find((u) => u.id === pickupLocationId) ??
+    (activePickupUnits.length === 1 ? activePickupUnits[0] : null);
+  const effectivePickupAddress = selectedPickupUnit?.address || tenantAddress;
   const deliveryMode = (tenant?.deliveryMode ?? tenant?.delivery_mode ?? "single") as "none" | "single" | "neighborhood" | "km";
   const rawTenantPlan = (tenant as { plan?: string } | null | undefined)?.plan;
   const tenantPlan = rawTenantPlan === "pro" ? "pro" : "presenca";
@@ -343,6 +402,9 @@ export function CartDrawer({
     if (name) lines.push(`*Cliente:* ${name}`);
     if (phone) lines.push(`*WhatsApp:* ${phone}`);
     if (mode) lines.push(`*Modalidade:* ${modeLabels[mode] ?? mode}`);
+    if ((mode === "retirada" || mode === "consumo_local") && selectedPickupUnit) {
+      lines.push(`*Unidade:* ${selectedPickupUnit.name}${selectedPickupUnit.address ? ` (${selectedPickupUnit.address})` : ""}`);
+    }
     if (scheduledFor) lines.push(`*Agendado para:* ${formatScheduledLong(scheduledFor, storefrontTenant?.schedulingSlotMinutes ?? 10)}`);
     lines.push("");
     lines.push("*Itens:*");
@@ -396,8 +458,56 @@ export function CartDrawer({
       toast.error("Loja sem WhatsApp cadastrado.");
       return;
     }
-    // Persist the visitor profile even on the WhatsApp-only flow.
+    // Persist the visitor profile even on the WhatsApp-only flow (preserva endereço salvo se pedido for retirada/local).
     const digits = phoneRaw();
+    const entregaAddress =
+      mode === "entrega" && street.trim()
+        ? { cep, street, number, neighborhood, complement, reference, city, state, zoneId: selectedZoneId }
+        : undefined;
+    writeCustomerProfile({
+      phone: digits || undefined,
+      name: name.trim() || undefined,
+      email: email.trim() || undefined,
+      cpf: doc.trim() || undefined,
+      ...(entregaAddress
+        ? {
+            cep: cep.replace(/\D/g, "") || undefined,
+            neighborhood: neighborhood || undefined,
+            city: city || undefined,
+            uf: state || undefined,
+            address: entregaAddress,
+          }
+        : {}),
+    });
+    if (effectiveSlug && items.length > 0) {
+      rememberRecentOrder({
+        id: `wa-${Date.now()}`,
+        number: Math.floor(Date.now() / 1000) % 10000,
+        tenant_slug: effectiveSlug,
+        status: "novo",
+        mode: mode ?? "entrega",
+        payment_label: "WhatsApp",
+        pickup_location:
+          (mode === "retirada" || mode === "consumo_local") && selectedPickupUnit
+            ? { id: selectedPickupUnit.id, name: selectedPickupUnit.name, address: selectedPickupUnit.address, reference: selectedPickupUnit.reference ?? null }
+            : null,
+        total,
+        created_at: new Date().toISOString(),
+        items: items.map((i) => ({
+          product_id: /^[0-9a-f-]{36}$/i.test(i.product.id) ? i.product.id : null,
+          name_snapshot: i.product.name,
+          qty: i.qty,
+          unit_price: computeUnitPrice(i),
+          addons: [
+            ...(i.size ? [{ name: `Tamanho: ${i.size.name}`, price: 0 }] : []),
+            ...(i.flavors ?? []).map((f) => ({ name: `Sabor: ${f.name}`, price: 0 })),
+            ...(i.groupOptions ?? []).map((o) => ({ name: `${o.groupName}: ${o.name}`, price: Number(o.price) })),
+            ...i.addons.map((a) => ({ name: a.name, price: Number(a.price) })),
+          ],
+          note: i.note ?? null,
+        })),
+      });
+    }
     if (digits.length >= 10) {
       void (async () => {
         try {
@@ -406,8 +516,11 @@ export function CartDrawer({
             data: {
               phone: digits,
               name: name || null,
-              cep: cep.replace(/\D/g, "") || null,
-              neighborhood: neighborhood || null,
+              email: email || null,
+              cep: mode === "entrega" ? cep.replace(/\D/g, "") || null : null,
+              city: mode === "entrega" ? city || null : null,
+              uf: mode === "entrega" ? state || null : null,
+              neighborhood: mode === "entrega" ? neighborhood || null : null,
               address:
                 mode === "entrega"
                   ? { cep, street, number, neighborhood, complement, reference }
@@ -420,12 +533,12 @@ export function CartDrawer({
               phone: saved.customer.phone,
               token: saved.customer.token,
               name: saved.customer.name,
+              email: saved.customer.email,
               cep: saved.customer.cep,
+              city: saved.customer.city,
+              uf: saved.customer.uf,
               neighborhood: saved.customer.neighborhood,
-              address:
-                mode === "entrega"
-                  ? { cep, street, number, neighborhood, complement, reference }
-                  : null,
+              address: entregaAddress ?? saved.customer.address ?? undefined,
             });
           }
         } catch {
@@ -691,13 +804,13 @@ export function CartDrawer({
             : "Pagar na retirada"
         : "";
 
-  const schedulingEnabled = !isPresencaOnly && !!storefrontTenant?.schedulingEnabled;
+  const schedulingEnabled = !isPresencaOnly && !!storefrontTenant?.schedulingEnabled && acceptsTakeout;
 
   const isAddressComplete =
     mode === "retirada"
-      ? true
+      ? activePickupUnits.length < 2 || Boolean(selectedPickupUnit)
       : mode === "consumo_local"
-        ? Boolean(table.trim())
+        ? Boolean(table.trim()) && (activePickupUnits.length < 2 || Boolean(selectedPickupUnit))
         : mode === "entrega"
           ? Boolean(
               street.trim() &&
@@ -727,11 +840,20 @@ export function CartDrawer({
     if (!storeOpen && !schedulingEnabled) {
       return toast.error("Esta loja está fechada no momento.");
     }
+    if (!storeOpen && mode && mode !== "retirada") {
+      setScheduledFor(null);
+      goTo("mode");
+      return;
+    }
+    if ((mode === "retirada" || mode === "consumo_local") && activePickupUnits.length >= 2 && !selectedPickupUnit) {
+      goTo("mode-unit");
+      return;
+    }
+    if (mode === "retirada" && schedulingEnabled && !scheduledFor) {
+      goTo("when");
+      return;
+    }
     if (mode && isAddressComplete && isCustomerComplete) {
-      if (!storeOpen && !scheduledFor) {
-        goTo("when");
-        return;
-      }
       if (isPresencaOnly || selectedMethod) {
         goTo("review");
         return;
@@ -755,26 +877,77 @@ export function CartDrawer({
   };
 
   const selectMode = (m: Mode) => {
+    if (!storeOpen && m !== "retirada") {
+      toast.info("Com a loja fechada, apenas pedidos agendados para retirada estão disponíveis.");
+      return;
+    }
     setMode(m);
+    if (m !== "retirada") {
+      setScheduledFor(null);
+    }
     if (m === "entrega") {
       goTo("mode-address");
+      return;
+    }
+    if ((m === "retirada" || m === "consumo_local") && activePickupUnits.length >= 2) {
+      goTo("mode-unit");
       return;
     }
     if (m === "consumo_local") {
       goTo("mode-table");
       return;
     }
-    // retirada
-    if (returnToReview && isCustomerComplete && (storeOpen || !!scheduledFor) && (isPresencaOnly || !!selectedMethod)) {
+    // retirada: exibe a opção de agendamento de forma clara assim que o cliente seleciona Retirada
+    if (schedulingEnabled) {
+      goTo("when");
+      return;
+    }
+    if (returnToReview && isCustomerComplete && (isPresencaOnly || !!selectedMethod)) {
       setReturnToReview(false);
       goTo("review");
       return;
     }
     if (isCustomerComplete) {
-      if (!storeOpen && !scheduledFor) {
-        goTo("when");
+      if (selectedMethod || isPresencaOnly) {
+        goTo("review");
         return;
       }
+      proceedToPayment();
+      return;
+    }
+    goTo("customer");
+  };
+
+  const selectPickupUnit = (unit: PickupLocation) => {
+    setPickupLocationId(unit.id);
+    if (effectiveSlug && (mode === "retirada" || mode === "consumo_local")) {
+      writeReceivePref(effectiveSlug, {
+        mode,
+        pickupLocationId: unit.id,
+        pickupLocationName: unit.name,
+        pickupLocationAddress: unit.address,
+      });
+    }
+    if (mode === "consumo_local") {
+      if (returnToReview && table.trim() && isCustomerComplete && (isPresencaOnly || !!selectedMethod)) {
+        setReturnToReview(false);
+        goTo("review");
+        return;
+      }
+      goTo("mode-table");
+      return;
+    }
+    // retirada
+    if (schedulingEnabled) {
+      goTo("when");
+      return;
+    }
+    if (returnToReview && isCustomerComplete && (isPresencaOnly || !!selectedMethod)) {
+      setReturnToReview(false);
+      goTo("review");
+      return;
+    }
+    if (isCustomerComplete) {
       if (selectedMethod || isPresencaOnly) {
         goTo("review");
         return;
@@ -798,16 +971,43 @@ export function CartDrawer({
     if (deliveryMinOrder > 0 && subtotal < deliveryMinOrder) {
       return toast.error(`Pedido mínimo para esta área: ${brl(deliveryMinOrder)}`);
     }
-    if (returnToReview && isCustomerComplete && (storeOpen || !!scheduledFor) && (isPresencaOnly || !!selectedMethod)) {
+    // Persiste o endereço imediatamente para os próximos passos e próximos pedidos
+    writeCustomerProfile({
+      cep: cep.replace(/\D/g, "") || undefined,
+      neighborhood: neighborhood.trim() || undefined,
+      city: city.trim() || undefined,
+      uf: state.trim() || undefined,
+      address: {
+        cep: cep.trim() || null,
+        street: street.trim() || null,
+        number: number.trim() || null,
+        neighborhood: neighborhood.trim() || null,
+        complement: complement.trim() || null,
+        reference: reference.trim() || null,
+        city: city.trim() || null,
+        state: state.trim() || null,
+        zoneId: selectedZoneId,
+      },
+    });
+    if (effectiveSlug) {
+      writeReceivePref(effectiveSlug, {
+        mode: "entrega",
+        fee: deliveryFee,
+        label: `Entregar em ${[street.trim(), neighborhood.trim()].filter(Boolean).join(", ")}`,
+        cep: cep.trim() || null,
+        neighborhood: neighborhood.trim() || null,
+        street: street.trim() || null,
+        city: city.trim() || null,
+        state: state.trim() || null,
+        zoneId: selectedZoneId,
+      });
+    }
+    if (returnToReview && isCustomerComplete && (isPresencaOnly || !!selectedMethod)) {
       setReturnToReview(false);
       goTo("review");
       return;
     }
     if (isCustomerComplete) {
-      if (!storeOpen && !scheduledFor) {
-        goTo("when");
-        return;
-      }
       if (selectedMethod || isPresencaOnly) {
         goTo("review");
         return;
@@ -820,16 +1020,12 @@ export function CartDrawer({
 
   const confirmTable = () => {
     if (!table.trim()) return toast.error("Informe a mesa/comanda");
-    if (returnToReview && isCustomerComplete && (storeOpen || !!scheduledFor) && (isPresencaOnly || !!selectedMethod)) {
+    if (returnToReview && isCustomerComplete && (isPresencaOnly || !!selectedMethod)) {
       setReturnToReview(false);
       goTo("review");
       return;
     }
     if (isCustomerComplete) {
-      if (!storeOpen && !scheduledFor) {
-        goTo("when");
-        return;
-      }
       if (selectedMethod || isPresencaOnly) {
         goTo("review");
         return;
@@ -843,7 +1039,57 @@ export function CartDrawer({
   const confirmCustomer = () => {
     if (!name.trim()) return toast.error("Informe seu nome");
     if (phoneRaw().length < 10) return toast.error("Informe seu telefone/WhatsApp com DDD");
-    if (!storeOpen && !scheduledFor) {
+    // Salva progressivamente os dados do cliente no aparelho e sincroniza no servidor em segundo plano
+    const digits = phoneRaw();
+    const entregaAddress =
+      mode === "entrega" && street.trim()
+        ? { cep, street, number, neighborhood, complement, reference, city, state, zoneId: selectedZoneId }
+        : undefined;
+    writeCustomerProfile({
+      name: name.trim(),
+      phone: digits,
+      email: email.trim() || undefined,
+      cpf: doc.trim() || undefined,
+      ...(entregaAddress
+        ? {
+            cep: cep.replace(/\D/g, "") || undefined,
+            neighborhood: neighborhood.trim() || undefined,
+            city: city.trim() || undefined,
+            uf: state.trim() || undefined,
+            address: entregaAddress,
+          }
+        : {}),
+    });
+    void (async () => {
+      try {
+        const { saveCustomerProfile } = await import("@/lib/customers.functions");
+        const saved = await saveCustomerProfile({
+          data: {
+            phone: digits,
+            name: name.trim(),
+            email: email.trim() || null,
+            cep: mode === "entrega" ? cep.replace(/\D/g, "") || null : null,
+            city: mode === "entrega" ? city.trim() || null : null,
+            uf: mode === "entrega" ? state.trim() || null : null,
+            neighborhood: mode === "entrega" ? neighborhood.trim() || null : null,
+            address:
+              mode === "entrega" && street.trim()
+                ? { cep, street, number, neighborhood, complement, reference }
+                : null,
+          },
+        });
+        if (saved.customer) {
+          writeCustomerProfile({
+            id: saved.customer.id,
+            phone: saved.customer.phone,
+            token: saved.customer.token,
+          });
+        }
+      } catch {
+        /* não bloqueia o checkout */
+      }
+    })();
+    if (mode === "retirada" && !storeOpen && !scheduledFor) {
       goTo("when");
       return;
     }
@@ -861,6 +1107,10 @@ export function CartDrawer({
 
   const confirmWhen = () => {
     if (!storeOpen && !scheduledFor) return toast.error("Escolha um horário para agendar");
+    if (!isCustomerComplete) {
+      goTo("customer");
+      return;
+    }
     if (returnToReview && (isPresencaOnly || !!selectedMethod)) {
       setReturnToReview(false);
       goTo("review");
@@ -912,9 +1162,21 @@ export function CartDrawer({
             address:
               mode === "entrega" ? { cep, street, number, neighborhood, complement, reference, city, state, ...(selectedZoneId ? { zone_id: selectedZoneId } : {}) } : null,
             table_label: mode === "consumo_local" ? table : null,
+            pickup_location_id:
+              (mode === "retirada" || mode === "consumo_local") && selectedPickupUnit ? selectedPickupUnit.id : null,
+            pickup_location:
+              (mode === "retirada" || mode === "consumo_local") && selectedPickupUnit
+                ? {
+                    id: selectedPickupUnit.id,
+                    name: selectedPickupUnit.name,
+                    address: selectedPickupUnit.address,
+                    reference: selectedPickupUnit.reference ?? null,
+                  }
+                : null,
+            customer_email: email.trim() || null,
             note: generalNote || null,
             coupon_code: targetCouponCode,
-            scheduled_for: scheduledFor,
+            scheduled_for: mode === "retirada" ? scheduledFor : null,
             idempotency_key: getCheckoutKey(),
 
             items: items.map((i) => {
@@ -939,18 +1201,58 @@ export function CartDrawer({
             }),
           },
         });
+        const persistedItems = items.map((i) => ({
+          product_id: /^[0-9a-f-]{36}$/i.test(i.product.id) ? i.product.id : null,
+          name_snapshot: i.product.name,
+          qty: i.qty,
+          unit_price: computeUnitPrice(i),
+          addons: [
+            ...(i.size ? [{ name: `Tamanho: ${i.size.name}`, price: 0 }] : []),
+            ...(i.flavors ?? []).map((f) => ({ name: `Sabor: ${f.name}`, price: 0 })),
+            ...(i.groupOptions ?? []).map((o) => ({ name: `${o.groupName}: ${o.name}`, price: Number(o.price) })),
+            ...i.addons.map((a) => ({ name: a.name, price: Number(a.price) })),
+          ],
+          note: i.note ?? null,
+        }));
         if (res.customer) {
           writeCustomerProfile({
             id: res.customer.id,
             phone: res.customer.phone,
             token: res.customer.token,
-            name,
-            cep: cep.replace(/\D/g, "") || null,
-            neighborhood: neighborhood || null,
-            address:
-              mode === "entrega"
-                ? { cep, street, number, neighborhood, complement, reference, city, state }
+            name: name.trim(),
+            email: email.trim() || undefined,
+            cpf: doc.trim() || undefined,
+            ...(mode === "entrega" && street.trim()
+              ? {
+                  cep: cep.replace(/\D/g, "") || undefined,
+                  neighborhood: neighborhood.trim() || undefined,
+                  city: city.trim() || undefined,
+                  uf: state.trim() || undefined,
+                  address: { cep, street, number, neighborhood, complement, reference, city, state, zoneId: selectedZoneId },
+                }
+              : {}),
+          });
+        }
+        if (res.order && effectiveSlug) {
+          rememberRecentOrder({
+            id: res.order.id,
+            number: res.order.number,
+            tenant_slug: effectiveSlug,
+            status: res.order.status ?? "novo",
+            mode: mode!,
+            payment_label: `${paymentWhenLabel} · ${methodLabel}`,
+            pickup_location:
+              (mode === "retirada" || mode === "consumo_local") && selectedPickupUnit
+                ? {
+                    id: selectedPickupUnit.id,
+                    name: selectedPickupUnit.name,
+                    address: selectedPickupUnit.address,
+                    reference: selectedPickupUnit.reference ?? null,
+                  }
                 : null,
+            total: Number(res.order.total ?? total),
+            created_at: res.order.created_at ?? new Date().toISOString(),
+            items: persistedItems,
           });
         }
         if (!res.order) {
@@ -1322,37 +1624,52 @@ export function CartDrawer({
     icon,
     title,
     subtitle,
+    badge,
     onClick,
     active,
     muted,
+    disabled,
   }: {
     icon: ReactNode;
     title: string;
     subtitle?: string;
+    badge?: string;
     onClick: () => void;
     active?: boolean;
     muted?: boolean;
+    disabled?: boolean;
   }) => (
     <button
+      type="button"
+      disabled={disabled}
       onClick={onClick}
-      className={`flex w-full items-center gap-3 rounded-2xl border bg-card p-4 text-left transition hover:border-primary/40 ${active ? "border-primary/60" : ""
-        }`}
+      className={`flex w-full items-center gap-3 rounded-2xl border bg-card p-4 text-left transition ${
+        disabled ? "cursor-not-allowed opacity-55" : "hover:border-primary/40"
+      } ${active ? "border-primary/60" : ""}`}
     >
       <span
         className={`grid h-11 w-11 shrink-0 place-items-center rounded-full ${active
             ? "bg-primary/15 text-primary"
-            : muted
+            : muted || disabled
               ? "bg-muted text-muted-foreground"
               : "bg-primary/10 text-primary"
           }`}
       >
         {icon}
       </span>
-      <div className="flex-1">
-        <p className={`font-semibold ${muted ? "text-muted-foreground" : ""}`}>{title}</p>
-        {subtitle && <p className="text-xs text-muted-foreground">{subtitle}</p>}
+      <div className="flex-1 min-w-0">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <p className={`font-semibold ${muted || disabled ? "text-muted-foreground" : ""}`}>{title}</p>
+          {badge && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary">
+              <Clock className="h-3 w-3" />
+              {badge}
+            </span>
+          )}
+        </div>
+        {subtitle && <p className="text-xs text-muted-foreground mt-0.5">{subtitle}</p>}
       </div>
-      <ChevronRight className="h-5 w-5 text-muted-foreground" />
+      <ChevronRight className="h-5 w-5 text-muted-foreground shrink-0" />
     </button>
   );
 
@@ -1590,16 +1907,26 @@ export function CartDrawer({
                 <OptionRow
                   icon={<Truck className="h-5 w-5" />}
                   title="Entrega"
-                  subtitle="Receba em seu endereço"
+                  subtitle={storeOpen ? "Receba em seu endereço" : "Indisponível com a loja fechada"}
                   onClick={() => selectMode("entrega")}
                   active={mode === "entrega"}
+                  disabled={!storeOpen}
                 />
               )}
               {acceptsTakeout && (
                 <OptionRow
                   icon={<StoreIcon className="h-5 w-5" />}
                   title="Retirada"
-                  subtitle="Retire no estabelecimento"
+                  subtitle={
+                    activePickupUnits.length >= 2
+                      ? `${activePickupUnits.length} unidades disponíveis (${activePickupUnits.map((u) => u.name).join(" · ")})`
+                      : schedulingEnabled
+                        ? storeOpen
+                          ? "Retire agora ou agende o horário"
+                          : "Agende o horário da sua retirada"
+                        : "Retire no estabelecimento"
+                  }
+                  badge={schedulingEnabled ? "Agendamento disponível" : undefined}
                   onClick={() => selectMode("retirada")}
                   active={mode === "retirada"}
                 />
@@ -1608,11 +1935,45 @@ export function CartDrawer({
                 <OptionRow
                   icon={<Utensils className="h-5 w-5" />}
                   title="Consumo no local"
-                  subtitle="Consuma no estabelecimento"
+                  subtitle={
+                    !storeOpen
+                      ? "Indisponível com a loja fechada"
+                      : activePickupUnits.length >= 2
+                        ? `${activePickupUnits.length} unidades disponíveis (${activePickupUnits.map((u) => u.name).join(" · ")})`
+                        : "Consuma no estabelecimento"
+                  }
                   onClick={() => selectMode("consumo_local")}
                   active={mode === "consumo_local"}
+                  disabled={!storeOpen}
                 />
               )}
+            </div>
+            <StickySubtotal />
+          </>
+        )}
+
+        {/* MODE - UNIT (Matriz / Filial para Retirada ou Consumo no Local) */}
+        {step === "mode-unit" && (
+          <>
+            <Header
+              title={mode === "consumo_local" ? "Escolha a unidade" : "Onde você vai retirar?"}
+            />
+            <div className="flex-1 space-y-3 overflow-y-auto p-4">
+              <p className="text-xs text-muted-foreground">
+                {mode === "consumo_local"
+                  ? "Selecione em qual unidade você está consumindo:"
+                  : "Selecione em qual unidade você vai retirar seu pedido:"}
+              </p>
+              {activePickupUnits.map((unit) => (
+                <OptionRow
+                  key={unit.id}
+                  icon={<MapPin className="h-5 w-5" />}
+                  title={unit.name}
+                  subtitle={[unit.address, unit.reference ? `Ref.: ${unit.reference}` : ""].filter(Boolean).join(" · ")}
+                  active={selectedPickupUnit?.id === unit.id}
+                  onClick={() => selectPickupUnit(unit)}
+                />
+              ))}
             </div>
             <StickySubtotal />
           </>
@@ -1749,32 +2110,6 @@ export function CartDrawer({
                   />
                 </div>
               </div>
-
-              {schedulingEnabled && (
-                <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3 py-2.5 text-sm">
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                      Quando receber
-                    </p>
-                    <p className="truncate font-semibold text-foreground">
-                      {scheduledFor
-                        ? `Agendado: ${formatScheduledLong(scheduledFor, storefrontTenant?.schedulingSlotMinutes ?? 10)}`
-                        : storeOpen
-                          ? `Agora${storefrontTenant?.deliveryTime ? ` (${storefrontTenant.deliveryTime})` : ""}`
-                          : "Loja fechada — agendar horário"}
-                    </p>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-8 shrink-0 text-xs font-semibold"
-                    onClick={() => goTo("when")}
-                  >
-                    {scheduledFor ? "Alterar" : "Agendar"}
-                  </Button>
-                </div>
-              )}
 
               {/* Delivery fee feedback */}
               <div className="mt-4 rounded-lg border bg-card p-3 text-sm">
@@ -2070,15 +2405,17 @@ export function CartDrawer({
             <Header title={mode === "entrega" ? "Entregar meu pedido" : mode === "retirada" ? "Retirar meu pedido" : "Consumir no local"} />
             <ScheduleStep
               mode={mode}
-              storeName={tenant?.name ?? ""}
+              storeName={selectedPickupUnit ? `${tenant?.name ?? ""} · ${selectedPickupUnit.name}` : (tenant?.name ?? "")}
               addressLines={
                 mode === "entrega"
                   ? [`${street}${number ? ", " + number : ""}`, neighborhood, [city, state].filter(Boolean).join(", ") + (cep ? ` - ${cep}` : "")]
-                  : [
-                    `${tenantAddress}${storefrontTenant?.addressNumber ? ", " + storefrontTenant.addressNumber : ""}`,
-                    storefrontTenant?.neighborhood ?? "",
-                    [storefrontTenant?.city, storefrontTenant?.state].filter(Boolean).join(", ") + (storefrontTenant?.cep ? ` - ${storefrontTenant.cep}` : ""),
-                  ]
+                  : selectedPickupUnit
+                    ? [selectedPickupUnit.address, selectedPickupUnit.reference ? `Ref.: ${selectedPickupUnit.reference}` : ""].filter(Boolean)
+                    : [
+                      `${tenantAddress}${storefrontTenant?.addressNumber ? ", " + storefrontTenant.addressNumber : ""}`,
+                      storefrontTenant?.neighborhood ?? "",
+                      [storefrontTenant?.city, storefrontTenant?.state].filter(Boolean).join(", ") + (storefrontTenant?.cep ? ` - ${storefrontTenant.cep}` : ""),
+                    ]
               }
               storeOpen={storeOpen}
               nowLabel={(mode === "entrega" ? storefrontTenant?.deliveryTime : storefrontTenant?.takeoutTime) ?? storefrontTenant?.prepTime ?? null}
@@ -2232,16 +2569,16 @@ export function CartDrawer({
                   </button>
                 </div>
 
-                {(schedulingEnabled || scheduledFor) && (
-                  <div className="mt-3 flex items-center justify-between rounded-xl border border-primary/20 bg-primary/5 px-3 py-2 text-xs font-semibold text-primary">
+                {mode === "retirada" && (schedulingEnabled || scheduledFor) && (
+                  <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-primary/30 bg-primary/10 px-3 py-2.5 text-xs font-semibold text-primary">
                     <div className="flex min-w-0 items-center gap-2">
                       <Clock className="h-4 w-4 shrink-0" />
                       <span className="truncate">
                         {scheduledFor
-                          ? `Agendado: ${formatScheduledLong(scheduledFor, storefrontTenant?.schedulingSlotMinutes ?? 10)}`
-                          : `Agora${
-                              (mode === "entrega" ? storefrontTenant?.deliveryTime : storefrontTenant?.takeoutTime) || storefrontTenant?.prepTime
-                                ? ` (${(mode === "entrega" ? storefrontTenant?.deliveryTime : storefrontTenant?.takeoutTime) ?? storefrontTenant?.prepTime})`
+                          ? `Retirada agendada: ${formatScheduledLong(scheduledFor, storefrontTenant?.schedulingSlotMinutes ?? 10)}`
+                          : `Retirar agora${
+                              storefrontTenant?.takeoutTime || storefrontTenant?.prepTime
+                                ? ` (${storefrontTenant?.takeoutTime ?? storefrontTenant?.prepTime})`
                                 : ""
                             }`}
                       </span>
@@ -2252,9 +2589,9 @@ export function CartDrawer({
                         setReturnToReview(true);
                         goTo("when");
                       }}
-                      className="shrink-0 text-[11px] underline underline-offset-2 hover:opacity-80"
+                      className="shrink-0 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-primary-foreground hover:opacity-90 transition"
                     >
-                      {scheduledFor ? "Alterar" : "Agendar"}
+                      {scheduledFor ? "Alterar horário" : "Agendar retirada"}
                     </button>
                   </div>
                 )}
@@ -2304,14 +2641,36 @@ export function CartDrawer({
                   <div className="mt-3 text-sm space-y-2">
                     <div className="flex items-start gap-2">
                       <MapPin className="h-4 w-4 shrink-0 text-primary mt-0.5" />
-                      <div>
-                        <p className="font-semibold text-foreground">{tenantAddress || "Endereço do estabelecimento"}</p>
+                      <div className="min-w-0 flex-1">
+                        {selectedPickupUnit && (
+                          <div className="flex items-center justify-between gap-2 mb-0.5">
+                            <span className="inline-flex items-center rounded-md bg-primary/10 px-2 py-0.5 text-xs font-bold text-primary">
+                              Unidade: {selectedPickupUnit.name}
+                            </span>
+                            {activePickupUnits.length >= 2 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReturnToReview(true);
+                                  goTo("mode-unit");
+                                }}
+                                className="text-[11px] font-semibold text-primary underline underline-offset-2"
+                              >
+                                Trocar unidade
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        <p className="font-semibold text-foreground">{effectivePickupAddress || "Endereço do estabelecimento"}</p>
+                        {selectedPickupUnit?.reference && (
+                          <p className="text-xs text-muted-foreground mt-0.5">Ref.: {selectedPickupUnit.reference}</p>
+                        )}
                         <p className="text-xs text-muted-foreground mt-0.5">Retirada direta no balcão</p>
                       </div>
                     </div>
-                    {tenantAddress && (
+                    {effectivePickupAddress && (
                       <a
-                        href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(tenantAddress)}`}
+                        href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(effectivePickupAddress)}`}
                         target="_blank"
                         rel="noreferrer"
                         className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline pt-1"
@@ -2323,9 +2682,31 @@ export function CartDrawer({
                 )}
 
                 {mode === "consumo_local" && (
-                  <div className="mt-3 flex items-center gap-2 text-sm">
-                    <span className="text-muted-foreground">Mesa ou Comanda:</span>
-                    <span className="font-bold text-foreground text-base bg-muted px-2.5 py-0.5 rounded-lg">{table}</span>
+                  <div className="mt-3 space-y-2 text-sm">
+                    {selectedPickupUnit && (
+                      <div className="flex items-start justify-between gap-2 rounded-lg border border-primary/20 bg-primary/5 px-2.5 py-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-primary">Unidade: {selectedPickupUnit.name}</p>
+                          <p className="text-xs text-muted-foreground">{selectedPickupUnit.address}</p>
+                        </div>
+                        {activePickupUnits.length >= 2 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReturnToReview(true);
+                              goTo("mode-unit");
+                            }}
+                            className="shrink-0 text-[11px] font-semibold text-primary underline underline-offset-2"
+                          >
+                            Trocar
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    <div className="flex items-center gap-2">
+                      <span className="text-muted-foreground">Mesa ou Comanda:</span>
+                      <span className="font-bold text-foreground text-base bg-muted px-2.5 py-0.5 rounded-lg">{table}</span>
+                    </div>
                   </div>
                 )}
               </div>

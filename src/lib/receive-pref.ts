@@ -9,6 +9,9 @@ export type ReceivePref = {
   zoneId?: string | null;
   fee?: number | null;
   label?: string | null;
+  pickupLocationId?: string | null;
+  pickupLocationName?: string | null;
+  pickupLocationAddress?: string | null;
 };
 
 const key = (slug: string) => `menuzin:receive:${slug}`;

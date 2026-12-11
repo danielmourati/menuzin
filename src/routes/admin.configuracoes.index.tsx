@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { CurrencyInput } from "@/components/ui/currency-input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
-import { Loader2, PartyPopper, ArrowRight, Rocket, Download, Share2, AlertTriangle, LocateFixed, Search, MapPin } from "lucide-react";
+import { Loader2, PartyPopper, ArrowRight, Rocket, Download, Share2, AlertTriangle, LocateFixed, Search, MapPin, CalendarClock, Plus, Trash2, Store as StoreIcon } from "lucide-react";
 import { toast } from "sonner";
 import { formatCep, formatCnpjCpf } from "@/lib/format";
 import { maskPhone, stripBrazilDdi } from "@/lib/masks";
@@ -35,6 +35,8 @@ import { PrinterConfigModal } from "@/components/printer/PrinterConfigModal";
 import { QzInstallGuide } from "@/components/printer/QzInstallGuide";
 import { listQzPrintersWithDefault, QzNotRunningError, checkQzStatusAndTrust } from "@/lib/qz-tray";
 import { type BusinessType } from "@/lib/business-types";
+import type { PickupLocation } from "@/lib/domain-types";
+import { normalizePickupLocations } from "@/lib/pickup-locations";
 
 export const Route = createFileRoute("/admin/configuracoes/")({ component: SettingsPage });
 
@@ -63,6 +65,10 @@ type FormState = {
   accepts_delivery: boolean;
   accepts_takeout: boolean;
   accepts_dinein: boolean;
+  pickup_locations: PickupLocation[];
+  scheduling_enabled: boolean;
+  scheduling_slot_minutes: number;
+  scheduling_days_ahead: number;
   business_types: BusinessType[];
 };
 
@@ -263,6 +269,8 @@ function SettingsPage() {
     delivery_fee: 0, min_order: 0, prep_time: "", delivery_time_min: "", delivery_time_max: "", takeout_time_min: "", takeout_time_max: "", pos_paper_width: "80mm",
     hours_schedule: defaultSchedule(),
     accepts_delivery: true, accepts_takeout: true, accepts_dinein: true,
+    pickup_locations: [],
+    scheduling_enabled: false, scheduling_slot_minutes: 10, scheduling_days_ahead: 7,
     business_types: [],
   });
 
@@ -274,6 +282,10 @@ function SettingsPage() {
       accepts_delivery?: boolean;
       accepts_takeout?: boolean;
       accepts_dinein?: boolean;
+      pickup_locations?: unknown;
+      scheduling_enabled?: boolean | null;
+      scheduling_slot_minutes?: number | null;
+      scheduling_days_ahead?: number | null;
       business_types?: string[];
     };
     const sched = normalizeSchedule(t.hours_schedule);
@@ -301,6 +313,10 @@ function SettingsPage() {
       accepts_delivery: t.accepts_delivery ?? true,
       accepts_takeout: t.accepts_takeout ?? true,
       accepts_dinein: t.accepts_dinein ?? true,
+      pickup_locations: normalizePickupLocations(t.pickup_locations),
+      scheduling_enabled: !!t.scheduling_enabled,
+      scheduling_slot_minutes: t.scheduling_slot_minutes ?? 10,
+      scheduling_days_ahead: t.scheduling_days_ahead ?? 7,
       business_types: (t.business_types ?? []) as BusinessType[],
     });
   }, [tenant]);
@@ -331,8 +347,19 @@ function SettingsPage() {
       const { delivery_time_min, delivery_time_max, takeout_time_min, takeout_time_max, ...rest } = form;
       const [dMin, dMax] = pair("Tempo de delivery", delivery_time_min, delivery_time_max);
       const [tMin, tMax] = pair("Tempo de retirada", takeout_time_min, takeout_time_max);
+      const cleanedPickupLocations = rest.pickup_locations
+        .map((loc) => ({
+          id: loc.id,
+          name: loc.name.trim(),
+          address: loc.address.trim(),
+          reference: loc.reference?.trim() || null,
+          active: loc.active,
+        }))
+        .filter((loc) => loc.name.length > 0 && loc.address.length > 0);
       return updateMyTenant({ data: {
         ...rest,
+        pickup_locations: cleanedPickupLocations,
+        scheduling_enabled: rest.accepts_takeout ? rest.scheduling_enabled : false,
         whatsapp: stripBrazilDdi(rest.whatsapp),
         delivery_time_min: dMin, delivery_time_max: dMax,
         takeout_time_min: tMin, takeout_time_max: tMax,
@@ -431,7 +458,7 @@ function SettingsPage() {
               {!isHidden("whatsappApi") && <TabsTrigger value="whatsapp">
                 WhatsApp API <Badge variant="secondary" className="ml-1.5 text-[10px] bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20">Desabilitado</Badge>
               </TabsTrigger>}
-              <TabsTrigger value="entrega">Entrega</TabsTrigger>
+              <TabsTrigger value="entrega">Entrega e Retirada</TabsTrigger>
               {!isHidden("social") && <TabsTrigger value="redes">Redes sociais</TabsTrigger>}
               <TabsTrigger value="link">Link público</TabsTrigger>
             </TabsList>
@@ -655,7 +682,17 @@ function SettingsPage() {
 
             <TabsContent value="entrega" className="mt-6 grid gap-3 md:grid-cols-2">
               <Row label="Aceita entrega" value={form.accepts_delivery} onChange={(v) => set("accepts_delivery", v)} />
-              <Row label="Aceita retirada" value={form.accepts_takeout} onChange={(v) => set("accepts_takeout", v)} />
+              <Row
+                label="Aceita retirada"
+                value={form.accepts_takeout}
+                onChange={(v) => {
+                  setForm((prev) => ({
+                    ...prev,
+                    accepts_takeout: v,
+                    scheduling_enabled: v ? prev.scheduling_enabled : false,
+                  }));
+                }}
+              />
               <Row label="Aceita consumo no local" value={form.accepts_dinein} onChange={(v) => set("accepts_dinein", v)} />
               <div>
                 <Label>Pedido mínimo</Label>
@@ -678,6 +715,228 @@ function SettingsPage() {
                   </div>
                 </div>
               ))}
+
+              {(form.accepts_takeout || form.accepts_dinein) && (
+                <div className="md:col-span-2 mt-2 rounded-2xl border bg-muted/15 p-4 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <StoreIcon className="h-4 w-4 text-primary" />
+                        <h3 className="text-sm font-bold text-foreground">
+                          Endereços de retirada e consumo no local (Matriz / Filiais)
+                        </h3>
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        Cadastre 2 ou mais unidades para que o cliente escolha onde retirar ou consumir. A unidade selecionada aparece em destaque no painel de pedidos e na comanda da cozinha.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {form.pickup_locations.length === 0 && form.address.trim() && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-8 text-xs"
+                          onClick={() => {
+                            const fullAddr = [
+                              form.address.trim(),
+                              form.address_number.trim() ? `nº ${form.address_number.trim()}` : "",
+                              form.neighborhood.trim(),
+                            ].filter(Boolean).join(", ");
+                            set("pickup_locations", [
+                              {
+                                id: crypto.randomUUID(),
+                                name: "Matriz",
+                                address: fullAddr,
+                                reference: form.address_reference.trim() || null,
+                                active: true,
+                              },
+                            ]);
+                          }}
+                        >
+                          Usar endereço da loja como Matriz
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-8 text-xs gap-1"
+                        onClick={() =>
+                          set("pickup_locations", [
+                            ...form.pickup_locations,
+                            {
+                              id: crypto.randomUUID(),
+                              name: form.pickup_locations.length === 0 ? "Matriz" : `Filial ${form.pickup_locations.length}`,
+                              address: "",
+                              reference: null,
+                              active: true,
+                            },
+                          ])
+                        }
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Adicionar unidade
+                      </Button>
+                    </div>
+                  </div>
+
+                  {form.pickup_locations.length === 0 ? (
+                    <p className="rounded-xl border border-dashed bg-background px-3 py-3 text-xs text-muted-foreground">
+                      Nenhuma unidade adicional cadastrada — o cardápio usa o endereço principal da loja automaticamente.
+                    </p>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {form.pickup_locations.map((loc, idx) => (
+                        <div
+                          key={loc.id}
+                          className={`rounded-xl border bg-background p-3 space-y-2.5 transition-opacity ${
+                            loc.active ? "" : "opacity-65"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-muted-foreground">
+                              Unidade {idx + 1}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[11px] text-muted-foreground">
+                                  {loc.active ? "Ativa" : "Inativa"}
+                                </span>
+                                <Switch
+                                  checked={loc.active}
+                                  onCheckedChange={(checked) =>
+                                    set(
+                                      "pickup_locations",
+                                      form.pickup_locations.map((item) =>
+                                        item.id === loc.id ? { ...item, active: checked } : item,
+                                      ),
+                                    )
+                                  }
+                                />
+                              </div>
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                className="h-7 w-7 text-destructive hover:bg-destructive/10"
+                                title="Remover unidade"
+                                onClick={() =>
+                                  set(
+                                    "pickup_locations",
+                                    form.pickup_locations.filter((item) => item.id !== loc.id),
+                                  )
+                                }
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            </div>
+                          </div>
+                          <div className="grid gap-2.5 md:grid-cols-[200px_1fr]">
+                            <div>
+                              <Label className="text-xs">Nome da unidade *</Label>
+                              <Input
+                                value={loc.name}
+                                onChange={(e) =>
+                                  set(
+                                    "pickup_locations",
+                                    form.pickup_locations.map((item) =>
+                                      item.id === loc.id ? { ...item, name: e.target.value } : item,
+                                    ),
+                                  )
+                                }
+                                placeholder="Ex.: Matriz, Filial Centro"
+                                className="mt-1 h-9 text-xs"
+                              />
+                            </div>
+                            <div>
+                              <Label className="text-xs">Endereço completo *</Label>
+                              <Input
+                                value={loc.address}
+                                onChange={(e) =>
+                                  set(
+                                    "pickup_locations",
+                                    form.pickup_locations.map((item) =>
+                                      item.id === loc.id ? { ...item, address: e.target.value } : item,
+                                    ),
+                                  )
+                                }
+                                placeholder="Ex.: Av. Dr. João Silva Filho, Quadra F, 04"
+                                className="mt-1 h-9 text-xs"
+                              />
+                            </div>
+                          </div>
+                          <div>
+                            <Label className="text-xs">Ponto de referência (opcional)</Label>
+                            <Input
+                              value={loc.reference ?? ""}
+                              onChange={(e) =>
+                                set(
+                                  "pickup_locations",
+                                  form.pickup_locations.map((item) =>
+                                    item.id === loc.id ? { ...item, reference: e.target.value || null } : item,
+                                  ),
+                                )
+                              }
+                              placeholder="Ex.: Próximo à praça central"
+                              className="mt-1 h-9 text-xs"
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {form.accepts_takeout && (
+                <div className="md:col-span-2 mt-2 rounded-2xl border border-primary/25 bg-primary/5 p-4 space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <CalendarClock className="h-5 w-5 text-primary" />
+                        <h3 className="text-sm font-bold text-foreground">Pedidos agendados</h3>
+                        <Badge variant="secondary" className="text-[10px]">Somente Retirada</Badge>
+                      </div>
+                      <p className="text-xs text-muted-foreground max-w-xl">
+                        O cliente escolhe o dia e a faixa de horário para <strong>retirar</strong> o pedido na loja, inclusive com a loja fechada. Os horários seguem o seu horário de funcionamento.
+                      </p>
+                    </div>
+                    <Switch
+                      id="sched-on"
+                      checked={form.scheduling_enabled}
+                      onCheckedChange={(v) => set("scheduling_enabled", v)}
+                    />
+                  </div>
+                  {form.scheduling_enabled && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-primary/15">
+                      <div>
+                        <Label className="text-xs">Intervalo entre horários</Label>
+                        <select
+                          value={form.scheduling_slot_minutes}
+                          onChange={(e) => set("scheduling_slot_minutes", Number(e.target.value))}
+                          className="mt-1.5 h-10 w-full rounded-md border bg-background px-3 text-sm"
+                        >
+                          {[10, 15, 20, 30, 60].map((n) => (
+                            <option key={n} value={n}>{n} min</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <Label className="text-xs">Dias à frente</Label>
+                        <select
+                          value={form.scheduling_days_ahead}
+                          onChange={(e) => set("scheduling_days_ahead", Number(e.target.value))}
+                          className="mt-1.5 h-10 w-full rounded-md border bg-background px-3 text-sm"
+                        >
+                          {[0, 1, 2, 3, 5, 7, 14].map((n) => (
+                            <option key={n} value={n}>{n === 0 ? "Só hoje" : `${n} dias`}</option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </TabsContent>
 
             <TabsContent value="redes" className="mt-6 grid gap-3 md:grid-cols-2">

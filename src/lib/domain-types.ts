@@ -139,6 +139,7 @@ export type Order = {
     lng?: string;
   };
   table?: string;
+  pickupLocation?: OrderPickupLocation | null;
   pickupTime?: string;
   scheduledFor?: string | null;
   /** Origem do pedido: loja online ou PDV (balcão). */
@@ -177,6 +178,21 @@ export type AdminNotification = {
   createdAt: string;
 };
 
+export type PickupLocation = {
+  id: string;
+  name: string;
+  address: string;
+  reference?: string | null;
+  active: boolean;
+};
+
+export type OrderPickupLocation = {
+  id?: string;
+  name: string;
+  address: string;
+  reference?: string | null;
+};
+
 export type Tenant = {
   id: string;
   slug: string;
@@ -198,6 +214,7 @@ export type Tenant = {
   acceptsDelivery: boolean;
   acceptsTakeout: boolean;
   acceptsDinein: boolean;
+  pickupLocations?: PickupLocation[];
   prepTime: string;
   deliveryTime?: string | null;
   takeoutTime?: string | null;

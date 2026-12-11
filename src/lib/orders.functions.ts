@@ -5,6 +5,7 @@ import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { tryResolveEffectiveTenantId } from "@/lib/active-tenant.server";
 import type { DbOrder, DbOrderItem, DbHistoryRow } from "@/lib/db-types";
+import { getActivePickupLocations } from "@/lib/pickup-locations";
 
 const AddonSchema = z.object({ name: z.string().max(200), price: z.number().min(0) });
 const ItemSchema = z.object({
@@ -30,7 +31,18 @@ const CreateOrderInput = z.object({
   delivery_neighborhood_snapshot: z.string().max(120).nullable().optional(),
   address: z.record(z.string(), z.string()).nullable().optional(),
   table_label: z.string().max(50).nullable().optional(),
+  pickup_location_id: z.string().max(64).nullable().optional(),
+  pickup_location: z
+    .object({
+      id: z.string().max(64).optional(),
+      name: z.string().min(1).max(80),
+      address: z.string().max(240),
+      reference: z.string().max(200).nullable().optional(),
+    })
+    .nullable()
+    .optional(),
   pickup_time: z.string().max(50).nullable().optional(),
+  customer_email: z.string().email().max(160).nullable().optional().or(z.literal("")),
   scheduled_for: z.string().datetime().nullable().optional(),
   note: z.string().max(500).nullable().optional(),
   coupon_code: z.string().min(2).max(40).regex(/^[A-Z0-9_-]+$/i).nullable().optional(),
@@ -43,7 +55,7 @@ export const createOrder = createServerFn({ method: "POST" })
   .inputValidator((d) => CreateOrderInput.parse(d))
   .handler(async ({ data }) => {
     const { data: tenant, error: tErr } = await supabaseAdmin
-      .from("tenants").select("id, plan, open, open_mode, hours_schedule, scheduling_enabled, scheduling_slot_minutes, scheduling_days_ahead").eq("slug", data.tenant_slug).eq("active", true).maybeSingle();
+      .from("tenants").select("*").eq("slug", data.tenant_slug).eq("active", true).maybeSingle();
     if (tErr) throw new Error(tErr.message);
     if (!tenant) throw new Error("Loja não encontrada");
 
@@ -80,7 +92,38 @@ export const createOrder = createServerFn({ method: "POST" })
     }
 
 
+    // Valida unidade de retirada / consumo no local quando a loja possui 2+ unidades ativas.
+    let resolvedPickupLocation: { id?: string; name: string; address: string; reference?: string | null } | null = null;
+    if (data.mode === "retirada" || data.mode === "consumo_local") {
+      const activeUnits = getActivePickupLocations((tenant as { pickup_locations?: unknown }).pickup_locations);
+      if (activeUnits.length >= 2) {
+        const wantedId = data.pickup_location_id ?? data.pickup_location?.id ?? null;
+        const matched = wantedId ? activeUnits.find((u) => u.id === wantedId) : null;
+        if (!matched) {
+          throw new Error(
+            data.mode === "retirada"
+              ? "Escolha em qual unidade deseja retirar o pedido."
+              : "Escolha em qual unidade deseja consumir o pedido.",
+          );
+        }
+        resolvedPickupLocation = {
+          id: matched.id,
+          name: matched.name,
+          address: matched.address,
+          reference: matched.reference ?? null,
+        };
+      } else if (activeUnits.length === 1) {
+        resolvedPickupLocation = {
+          id: activeUnits[0].id,
+          name: activeUnits[0].name,
+          address: activeUnits[0].address,
+          reference: activeUnits[0].reference ?? null,
+        };
+      }
+    }
+
     if (data.scheduled_for) {
+      if (data.mode !== "retirada") throw new Error("O agendamento está disponível apenas para retirada.");
       if (!tenant.scheduling_enabled) throw new Error("Esta loja não aceita pedidos agendados.");
       const { isValidSlot } = await import("@/lib/scheduling");
       const ok = isValidSlot({
@@ -225,12 +268,13 @@ export const createOrder = createServerFn({ method: "POST" })
         total,
         address: data.address ?? null,
         table_label: data.table_label ?? null,
+        ...(resolvedPickupLocation ? { pickup_location: resolvedPickupLocation } : {}),
         pickup_time: data.pickup_time ?? null,
         scheduled_for: data.scheduled_for ?? null,
         note: data.note ?? null,
         delivery_fee_source: data.delivery_fee_source ?? null,
         delivery_neighborhood_snapshot: data.delivery_neighborhood_snapshot ?? null,
-      })
+      } as never)
       .select("*")
       .single();
     if (oErr?.code === "23505" && data.idempotency_key) {
@@ -286,7 +330,10 @@ export const createOrder = createServerFn({ method: "POST" })
       const row = await upsertCustomer({
         phone: data.whatsapp,
         name: data.customer_name,
+        email: data.customer_email || null,
         cep: addr?.cep ?? null,
+        city: addr?.city ?? null,
+        uf: addr?.state ?? null,
         neighborhood: data.delivery_neighborhood_snapshot ?? addr?.neighborhood ?? null,
         address: addr
           ? {
@@ -296,6 +343,8 @@ export const createOrder = createServerFn({ method: "POST" })
               neighborhood: addr.neighborhood ?? null,
               complement: addr.complement ?? null,
               reference: addr.reference ?? null,
+              city: addr.city ?? null,
+              state: addr.state ?? null,
             }
           : null,
         countOrder: true,

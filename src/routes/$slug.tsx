@@ -61,6 +61,7 @@ import { FeaturedScroller } from "@/components/storefront/FeaturedScroller";
 import { CartDrawer } from "@/components/storefront/CartDrawer";
 import { AiOrderChatLauncher } from "@/components/storefront/AiOrderChat";
 import { ReceiveModeBar } from "@/components/storefront/ReceiveModeBar";
+import { RecentOrdersSection } from "@/components/storefront/RecentOrdersSection";
 import { MobileBottomNav } from "@/components/storefront/MobileBottomNav";
 import { whatsappLink } from "@/lib/whatsapp";
 import { buildWhatsAppLink } from "@/lib/whatsapp-link";
@@ -455,8 +456,8 @@ function StorePage({ tenant, categories, products, pizzaSizes, pizzaDoughs, pizz
     // tick é dependência intencional para re-avaliar no fuso atual.
     [tenant.openMode, tenant.hoursSchedule, tenant.open, tick],
   );
-  // Com agendamento ativo, a loja aceita pedidos mesmo fechada.
-  const canOrder = storeOpen || (tenant.plan === "pro" && !!tenant.schedulingEnabled);
+  // Com agendamento ativo (somente Retirada), a loja aceita pedidos agendados mesmo fechada.
+  const canOrder = storeOpen || (tenant.plan === "pro" && !!tenant.schedulingEnabled && !!tenant.acceptsTakeout);
 
 
 
@@ -784,6 +785,12 @@ function StorePage({ tenant, categories, products, pizzaSizes, pizzaDoughs, pizz
 
         {activeCat === "Todos" && !search && (
           <>
+            <RecentOrdersSection
+              slug={tenant.slug}
+              products={products}
+              canOrder={canOrder}
+              onOpenCart={() => setCartOpen(true)}
+            />
             <FeaturedScroller
               products={products.filter((p) => p.featured)}
               title="Mais vendidos"
@@ -825,7 +832,7 @@ function StorePage({ tenant, categories, products, pizzaSizes, pizzaDoughs, pizz
             <p className="text-sm font-semibold text-destructive">Loja fechada no momento</p>
             <p className="mt-1 text-xs text-muted-foreground">
               {canOrder
-                ? "Você pode fazer seu pedido agora e agendar o horário de entrega ou retirada."
+                ? "Você pode fazer seu pedido agora e agendar o horário de retirada."
                 : "O cardápio está disponível para visualização, mas novos pedidos estão temporariamente indisponíveis."}
             </p>
           </div>
@@ -1268,6 +1275,8 @@ function StorePage({ tenant, categories, products, pizzaSizes, pizzaDoughs, pizz
       <MobileBottomNav
         slug={tenant.slug}
         onOpenCart={() => canOrder && setCartOpen(true)}
+        products={products}
+        canOrder={canOrder}
         hidden={cartOpen || (canOrder && count > 0) || !canOrder}
       />
       {!isHidden("promotions") && promoQ.data && storeOpen ? (

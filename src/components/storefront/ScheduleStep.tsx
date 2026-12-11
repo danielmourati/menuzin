@@ -58,7 +58,7 @@ export function ScheduleStep(p: Props) {
             <p key={i}>{l}</p>
           ))}
           <button type="button" onClick={p.onChangeMode} className="mt-2 inline-flex items-center gap-1.5 text-muted-foreground underline underline-offset-2">
-            <Pencil className="h-3.5 w-3.5" /> Alterar entrega ou endereço
+            <Pencil className="h-3.5 w-3.5" /> Alterar modalidade
           </button>
         </div>
       </div>
@@ -72,7 +72,7 @@ export function ScheduleStep(p: Props) {
               p.onChange(null);
             }}
             icon={<AlarmClock className="h-5 w-5" />}
-            title="Agora"
+            title={p.mode === "retirada" ? "Retirar agora" : "Agora"}
             detail={p.nowLabel ? `(${p.nowLabel})` : ""}
           />
         )}
@@ -80,9 +80,9 @@ export function ScheduleStep(p: Props) {
           <OptionCard
             active={isScheduled}
             onClick={openPicker}
-            icon={<CalendarClock className="h-5 w-5" />}
-            title={p.value ? "Agendado" : "Agendar"}
-            detail={p.value ? `para ${formatScheduledLong(p.value, p.slotMinutes)}` : "(selecionar horário)"}
+            icon={<CalendarClock className="h-5 w-5 text-primary" />}
+            title={p.value ? "Retirada agendada" : "Agendar retirada"}
+            detail={p.value ? `para ${formatScheduledLong(p.value, p.slotMinutes)}` : "(escolher dia e horário)"}
           />
         ) : (
           !canNow && <p className="rounded-xl bg-muted p-4 text-sm text-muted-foreground">Não há horários disponíveis para agendamento.</p>
