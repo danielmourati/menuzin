@@ -4,6 +4,13 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { tryResolveEffectiveTenantId } from "@/lib/active-tenant.server";
 import { isCashLabel, changeDue } from "@/lib/cash-change";
 import { summarizeByMethod } from "@/lib/cash-grouping";
+import {
+  buildRetroactiveShiftWindows,
+  driverDeliveryTimestamp,
+  firstDispatchByOrder,
+  isInShiftWindow,
+  orderShiftTimestamp,
+} from "@/lib/cash-session-rules";
 
 type Ctx = { supabase: Parameters<typeof tryResolveEffectiveTenantId>[0]; userId: string };
 
@@ -43,16 +50,17 @@ export type CashDriverSummary = {
 
 async function computeSession(tenantId: string, session: { id: string; opened_at: string; closed_at: string | null; opening_float: number }) {
   const sb = await admin();
+  const isClosed = !!session.closed_at;
   const until = session.closed_at ?? new Date().toISOString();
   const from = session.opened_at;
-  const inWin = (t: string | null | undefined) => !!t && t >= from && t <= until;
+  const inWin = (t: string | null | undefined) => isInShiftWindow(t, from, until, isClosed);
   const cols = "id, number, status, payment_status, total, change_for, no_change, payment_label, driver_id, driver_name, mode, customer_name, created_at, completed_at, delivery_fee, delivery_fee_full, delivery_neighborhood_snapshot, address";
   const { data: dispatched } = await sb.from("order_status_history").select("order_id, created_at, orders!inner(tenant_id)")
     .eq("new_status", "saiu_entrega").eq("orders.tenant_id", tenantId).gte("created_at", from).lte("created_at", until);
   const dispatchedIds = [...new Set((dispatched ?? []).map((h) => h.order_id as string))];
   const [{ data: baseOrders }, { data: extraOrders }, { data: moves }, { data: settlements }] = await Promise.all([
     sb.from("orders").select(cols).eq("tenant_id", tenantId)
-      .or(`and(created_at.gte.${from},created_at.lte.${until}),and(completed_at.gte.${from},completed_at.lte.${until})`)
+      .gte("created_at", from).lte("created_at", until)
       .order("created_at", { ascending: true }),
     dispatchedIds.length
       ? sb.from("orders").select(cols).eq("tenant_id", tenantId).in("id", dispatchedIds)
@@ -61,15 +69,38 @@ async function computeSession(tenantId: string, session: { id: string; opened_at
     sb.from("cash_driver_settlements").select("*").eq("session_id", session.id),
   ]);
   const seen = new Set<string>();
-  const orders = [...(baseOrders ?? []), ...((extraOrders ?? []) as typeof baseOrders & object)].filter((o) => {
+  const candidateOrders = [...(baseOrders ?? []), ...((extraOrders ?? []) as typeof baseOrders & object)].filter((o) => {
     if (!o || seen.has(o.id)) return false; seen.add(o.id); return true;
   });
+
+  // Busca o histórico COMPLETO de "saiu_entrega" dos pedidos candidatos de entrega para determinar
+  // o único turno dono de cada entrega (evita duplicação quando criado/despachado num dia e finalizado noutro).
+  const candidateDeliveryOrders = candidateOrders.filter((o) => o.mode === "entrega" && o.driver_id);
+  const candidateDeliveryIds = candidateDeliveryOrders.map((o) => o.id as string);
+  const completedAtByOrder = new Map<string, string | null>(
+    candidateDeliveryOrders.map((o) => [o.id as string, (o.completed_at as string | null) ?? null]),
+  );
+  const { data: allDispatchRows } = candidateDeliveryIds.length
+    ? await sb
+        .from("order_status_history")
+        .select("order_id, created_at")
+        .eq("new_status", "saiu_entrega")
+        .in("order_id", candidateDeliveryIds)
+    : { data: [] as { order_id: string; created_at: string }[] };
+  const firstDispatchMap = firstDispatchByOrder(
+    (allDispatchRows ?? []).map((r) => ({ order_id: String(r.order_id), created_at: String(r.created_at) })),
+    completedAtByOrder,
+  );
+
+  // Pedidos que pertencem exclusivamente a ESTE turno (timestamp canônico único: created_at).
+  const orders = candidateOrders.filter((o) => inWin(orderShiftTimestamp(o)));
+
   const isNonBillable = (o: { status?: string | null; payment_status?: string | null }) =>
     o.status === "cancelado" || o.payment_status === "rejected";
   const cashOrders = orders.filter((o) => isCashLabel(o.payment_label) && !isNonBillable(o));
-  // Venda conta no turno em que foi finalizada (pedidos antigos sem completed_at: pelo created_at).
-  const finished = cashOrders.filter((o) => o.status === "finalizado" && (o.completed_at ? inWin(o.completed_at) : inWin(o.created_at)));
-  const pending = cashOrders.filter((o) => o.status !== "finalizado" && inWin(o.created_at));
+  // Venda em dinheiro finalizada dentro dos pedidos pertencentes a este turno.
+  const finished = cashOrders.filter((o) => o.status === "finalizado");
+  const pending = cashOrders.filter((o) => o.status !== "finalizado");
   const cashSales = r2(finished.reduce((s, o) => s + Number(o.total), 0));
   const withdrawals = r2((moves ?? []).reduce((s, m) => s + Number(m.amount), 0));
   const expected = r2(Number(session.opening_float) + cashSales - withdrawals);
@@ -87,7 +118,15 @@ async function computeSession(tenantId: string, session: { id: string; opened_at
     }
     return cur;
   };
-  for (const o of (orders ?? []).filter((o) => o.mode === "entrega" && o.driver_id && !isNonBillable(o))) {
+  // Cada entrega pertence exclusivamente ao turno do seu primeiro despacho válido (fallback: created_at).
+  const driverOrders = candidateOrders.filter(
+    (o) =>
+      o.mode === "entrega" &&
+      o.driver_id &&
+      !isNonBillable(o) &&
+      inWin(driverDeliveryTimestamp(o, firstDispatchMap.get(o.id as string))),
+  );
+  for (const o of driverOrders) {
     const cur = ensure(o.driver_id as string, o.driver_name);
     const isCash = isCashLabel(o.payment_label);
     const addr = (o.address ?? null) as { neighborhood?: string } | null;
@@ -214,17 +253,26 @@ export const getCashOverview = createServerFn({ method: "POST" })
     if (hist.length) {
       const minFrom = hist.reduce((m, h) => (h.opened_at < m ? h.opened_at : m), hist[0].opened_at);
       const maxTo = hist.reduce((m, h) => ((h.closed_at ?? "") > m ? (h.closed_at as string) : m), "");
-      const all: { created_at: string; total: number | null }[] = [];
+      const all: { status: string; created_at: string; completed_at: string | null; total: number | null }[] = [];
       for (let page = 0; page < 10; page++) {
-        const { data: rows } = await sb.from("orders").select("created_at, total").eq("tenant_id", tenantId)
-          .neq("status", "cancelado").neq("payment_status", "rejected").gte("created_at", minFrom).lte("created_at", maxTo)
+        const { data: rows } = await sb.from("orders").select("status, created_at, completed_at, total").eq("tenant_id", tenantId)
+          .neq("status", "cancelado").neq("payment_status", "rejected")
+          .gte("created_at", minFrom).lte("created_at", maxTo)
           .order("created_at").range(page * 1000, page * 1000 + 999);
-        all.push(...(rows ?? []));
+        all.push(...((rows ?? []) as typeof all));
         if (!rows || rows.length < 1000) break;
       }
       historyOut = hist.map((h) => ({
         ...h,
-        total_all: r2(all.filter((o) => o.created_at >= h.opened_at && o.created_at <= (h.closed_at ?? "")).reduce((acc, o) => acc + Number(o.total ?? 0), 0)),
+        total_all: r2(
+          all
+            .filter((o) =>
+              h.closed_at
+                ? isInShiftWindow(orderShiftTimestamp(o), h.opened_at, h.closed_at, true)
+                : false,
+            )
+            .reduce((acc, o) => acc + Number(o.total ?? 0), 0),
+        ),
       }));
     }
     if (!open) return { open: null, history: historyOut };
@@ -352,7 +400,7 @@ export const getClosedCashSessionDetail = createServerFn({ method: "POST" })
         created_at: movement.created_at,
       })),
       drivers: calc.drivers,
-      payments: summarizeByMethod(calc.orders.filter((o) => o.created_at >= session.opened_at && o.created_at <= (session.closed_at as string))),
+      payments: summarizeByMethod(calc.orders),
       rejected_count: calc.orders.filter((o) => o.status !== "cancelado" && o.payment_status === "rejected").length,
       cancelled_count: calc.orders.filter((o) => o.status === "cancelado").length,
       orders: [...calc.orders]
@@ -411,22 +459,35 @@ export const getOffShiftDays = createServerFn({ method: "POST" })
     const sb = await admin();
     const since = new Date(Date.now() - 30 * 86400000).toISOString();
     const [{ data: orders }, { data: sessions }, { data: dismissed }] = await Promise.all([
-      sb.from("orders").select("created_at, total").eq("tenant_id", tenantId).neq("status", "cancelado").neq("payment_status", "rejected").gte("created_at", since).limit(5000),
+      sb.from("orders").select("status, created_at, completed_at, total").eq("tenant_id", tenantId).neq("status", "cancelado").neq("payment_status", "rejected").gte("created_at", since).limit(5000),
       sb.from("cash_sessions").select("opened_at, closed_at").eq("tenant_id", tenantId).gte("opened_at", new Date(Date.now() - 45 * 86400000).toISOString()),
       sb.from("cash_offshift_dismissals").select("day").eq("tenant_id", tenantId),
     ]);
     const skip = new Set((dismissed ?? []).map((d) => String(d.day)));
-    const ranges = (sessions ?? []).map((s) => [new Date(s.opened_at as string).getTime(), s.closed_at ? new Date(s.closed_at as string).getTime() : Infinity]);
+    const sessionList = (sessions ?? []).map((s) => ({
+      opened_at: s.opened_at as string,
+      closed_at: (s.closed_at as string | null) ?? null,
+    }));
     const days = new Map<string, { day: string; orders: number; total: number; first: string; last: string }>();
     for (const o of orders ?? []) {
-      const t = new Date(o.created_at as string).getTime();
-      if (ranges.some(([a, b]) => t >= a && t <= b)) continue;
-      const d = spDay(o.created_at as string);
+      const ts = orderShiftTimestamp({
+        status: o.status as string,
+        created_at: o.created_at as string,
+        completed_at: (o.completed_at as string | null) ?? null,
+      });
+      if (
+        sessionList.some((s) =>
+          isInShiftWindow(ts, s.opened_at, s.closed_at ?? new Date().toISOString(), !!s.closed_at),
+        )
+      ) {
+        continue;
+      }
+      const d = spDay(ts);
       if (skip.has(d)) continue;
-      const cur = days.get(d) ?? { day: d, orders: 0, total: 0, first: o.created_at as string, last: o.created_at as string };
+      const cur = days.get(d) ?? { day: d, orders: 0, total: 0, first: ts, last: ts };
       cur.orders += 1; cur.total = r2(cur.total + Number(o.total ?? 0));
-      if ((o.created_at as string) < cur.first) cur.first = o.created_at as string;
-      if ((o.created_at as string) > cur.last) cur.last = o.created_at as string;
+      if (ts < cur.first) cur.first = ts;
+      if (ts > cur.last) cur.last = ts;
       days.set(d, cur);
     }
     return [...days.values()].sort((a, b) => b.day.localeCompare(a.day));
@@ -457,28 +518,40 @@ export const createRetroactiveSession = createServerFn({ method: "POST" })
     await requireOwnerOrAdmin(context, tenantId);
     const sb = await admin();
     const dayStart = new Date(`${data.day}T00:00:00Z`).getTime() + SP_OFFSET_MS;
-    const { data: orders } = await sb.from("orders").select("created_at, total, payment_label")
+    const windowFromIso = new Date(dayStart).toISOString();
+    const windowToIso = new Date(dayStart + 30 * 3600000).toISOString();
+    const { data: orders } = await sb.from("orders").select("status, created_at, completed_at, total, payment_label")
       .eq("tenant_id", tenantId).neq("status", "cancelado").neq("payment_status", "rejected")
-      .gte("created_at", new Date(dayStart).toISOString()).lt("created_at", new Date(dayStart + 30 * 3600000).toISOString())
+      .gte("created_at", windowFromIso).lt("created_at", windowToIso)
       .order("created_at");
     const { data: sessions } = await sb.from("cash_sessions").select("opened_at, closed_at").eq("tenant_id", tenantId)
-      .lte("opened_at", new Date(dayStart + 30 * 3600000).toISOString());
-    const ranges = (sessions ?? []).map((s) => [new Date(s.opened_at as string).getTime(), s.closed_at ? new Date(s.closed_at as string).getTime() : Infinity]);
-    const off = (orders ?? []).filter((o) => {
-      const t = new Date(o.created_at as string).getTime();
-      return spDay(o.created_at as string) === data.day && !ranges.some(([a, b]) => t >= a && t <= b);
+      .lte("opened_at", windowToIso);
+    const sessionList = (sessions ?? []).map((s) => ({
+      opened_at: s.opened_at as string,
+      closed_at: (s.closed_at as string | null) ?? null,
+    }));
+    const dayOrders = (orders ?? [])
+      .map((o) => ({
+        status: o.status as string,
+        created_at: o.created_at as string,
+        completed_at: (o.completed_at as string | null) ?? null,
+        total: Number(o.total ?? 0),
+        payment_label: (o.payment_label as string) ?? "",
+      }))
+      .filter((o) => spDay(orderShiftTimestamp(o)) === data.day);
+    const windows = buildRetroactiveShiftWindows(dayOrders, sessionList);
+    if (!windows.length) throw new Error("Não há pedidos fora de turno nesse dia.");
+    const rowsToInsert = windows.map((w) => {
+      const cash = r2(w.orders.filter((o) => isCashLabel(o.payment_label)).reduce((s, o) => s + o.total, 0));
+      return {
+        tenant_id: tenantId, opened_by: context.userId, opened_by_name: "Turno retroativo",
+        opening_float: 0, opened_at: w.opened_at, closed_at: w.closed_at, closed_by: context.userId, status: "closed",
+        cash_sales: cash, withdrawals_total: 0, expected_amount: cash, counted_amount: cash, difference: 0,
+      };
     });
-    if (!off.length) throw new Error("Não há pedidos fora de turno nesse dia.");
-    const first = new Date(new Date(off[0].created_at as string).getTime() - 60000).toISOString();
-    const last = new Date(new Date(off[off.length - 1].created_at as string).getTime() + 60000).toISOString();
-    const cash = r2(off.filter((o) => isCashLabel(o.payment_label as string)).reduce((s, o) => s + Number(o.total ?? 0), 0));
-    const { error } = await sb.from("cash_sessions").insert({
-      tenant_id: tenantId, opened_by: context.userId, opened_by_name: "Turno retroativo",
-      opening_float: 0, opened_at: first, closed_at: last, closed_by: context.userId, status: "closed",
-      cash_sales: cash, withdrawals_total: 0, expected_amount: cash, counted_amount: cash, difference: 0,
-    });
+    const { error } = await sb.from("cash_sessions").insert(rowsToInsert);
     if (error) throw new Error(error.message);
-    return { ok: true, orders: off.length };
+    return { ok: true, orders: windows.reduce((s, w) => s + w.orders.length, 0) };
   });
 
 async function openSessionId(tenantId: string) {

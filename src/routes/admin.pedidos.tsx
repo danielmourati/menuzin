@@ -130,7 +130,7 @@ function OrdersPage() {
           orderId: dispatchOrder.id,
           driverId,
           driverName,
-          updateStatusToSaiuEntrega: true,
+          updateStatusToSaiuEntrega: false,
         },
       });
       await rawUpdateOrderStatus(dispatchOrder.id, "saiu_entrega", `Entregador: ${driverName}`);

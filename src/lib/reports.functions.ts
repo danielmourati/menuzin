@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { tryResolveEffectiveTenantId } from "@/lib/active-tenant.server";
+import { spDayBoundsIso } from "@/lib/cash-session-rules";
 
 const Input = z.object({
   from: z.string().min(8).max(40), // ISO date
@@ -53,11 +54,7 @@ export const getBasicReports = createServerFn({ method: "POST" })
     };
     if (!tenantId) return empty;
 
-    const fromISO = new Date(data.from).toISOString();
-    // inclusive end of day
-    const toDate = new Date(data.to);
-    toDate.setHours(23, 59, 59, 999);
-    const toISO = toDate.toISOString();
+    const { fromISO, toISO } = spDayBoundsIso(data.from, data.to);
 
     const { data: orders, error } = await supabaseAdmin
       .from("orders")
