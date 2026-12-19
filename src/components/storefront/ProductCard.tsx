@@ -1,6 +1,6 @@
 import { getPriceRange } from "@/lib/product-selection";
 import { Badge } from "@/components/ui/badge";
-import { Check, Plus } from "lucide-react";
+import { Check, Flame, Plus } from "lucide-react";
 import { brl } from "@/lib/format";
 import type { Product } from "@/lib/domain-types";
 import { productImage, isDefaultProductImage } from "@/lib/product-image";
@@ -72,6 +72,15 @@ export function ProductCard({
             loading="lazy"
             decoding="async"
           />
+          {product.bestseller && (
+            <span
+              title="Mais vendido"
+              aria-label="Mais vendido"
+              className="pointer-events-none absolute right-1.5 top-1.5 z-10 grid h-6 w-6 place-items-center rounded-full bg-background/95 text-orange-500 shadow-sm ring-1 ring-orange-500/20"
+            >
+              <Flame className="h-3.5 w-3.5 fill-orange-500 text-orange-500" />
+            </span>
+          )}
           {unavailable && (
             <div className="absolute inset-0 z-10 grid place-items-center bg-background/60">
               <Badge variant="secondary" className="text-[10px]">Indisponível</Badge>
@@ -155,6 +164,15 @@ export function ProductCard({
           loading="lazy"
           decoding="async"
         />
+        {product.bestseller && (
+          <span
+            title="Mais vendido"
+            aria-label="Mais vendido"
+            className="pointer-events-none absolute right-2 top-2 z-10 grid h-6 w-6 place-items-center rounded-full bg-background/95 text-orange-500 shadow-sm ring-1 ring-orange-500/20"
+          >
+            <Flame className="h-3.5 w-3.5 fill-orange-500 text-orange-500" />
+          </span>
+        )}
         {unavailable && (
           <div className="absolute inset-0 z-10 grid place-items-center bg-background/60">
             <Badge variant="secondary">Indisponível</Badge>

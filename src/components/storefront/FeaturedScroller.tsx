@@ -1,5 +1,5 @@
 import { Badge } from "@/components/ui/badge";
-import { Plus, ChevronRight } from "lucide-react";
+import { Plus, ChevronRight, Flame } from "lucide-react";
 import { brl } from "@/lib/format";
 import type { Product } from "@/lib/domain-types";
 import { productImage, isDefaultProductImage } from "@/lib/product-image";
@@ -10,18 +10,23 @@ export function FeaturedScroller({
   onSelect,
   title = "Destaques",
   viewAllHref,
+  showFlameIcon = false,
 }: {
   products: Product[];
   onSelect: (p: Product) => void;
   title?: string;
   viewAllHref?: string;
+  showFlameIcon?: boolean;
 }) {
   if (products.length === 0) return null;
 
   return (
     <section className="mt-5">
       <div className="mb-3 flex items-center justify-between">
-        <h2 className="text-lg font-bold">{title}</h2>
+        <h2 className="flex items-center gap-1.5 text-lg font-bold">
+          {showFlameIcon && <Flame className="h-5 w-5 fill-orange-500 text-orange-500" />}
+          {title}
+        </h2>
         {viewAllHref && (
           <a
             href={viewAllHref}
@@ -44,6 +49,15 @@ export function FeaturedScroller({
                 className="group relative w-[180px] shrink-0 snap-start overflow-hidden rounded-2xl border bg-card text-left shadow-[var(--shadow-soft)] transition hover:border-primary/40 hover:shadow-md disabled:opacity-60"
               >
                 <div className="relative aspect-[10/9] w-full overflow-hidden bg-muted">
+                  {p.bestseller && (
+                    <span
+                      title="Mais vendido"
+                      aria-label="Mais vendido"
+                      className="pointer-events-none absolute right-2 top-2 z-10 grid h-6 w-6 place-items-center rounded-full bg-background/95 text-orange-500 shadow-sm ring-1 ring-orange-500/20"
+                    >
+                      <Flame className="h-3.5 w-3.5 fill-orange-500 text-orange-500" />
+                    </span>
+                  )}
                   <ImageWithSkeleton
                     src={productImage(p.image)}
                     alt={p.name}

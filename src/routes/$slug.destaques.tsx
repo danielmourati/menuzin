@@ -20,7 +20,7 @@ export const Route = createFileRoute("/$slug/destaques")({
 
 function FeaturedPage() {
   const { slug } = Route.useParams();
-  return <FeaturedList slug={slug} title="Mais vendidos" filter={(p) => p.featured} />;
+  return <FeaturedList slug={slug} title="Mais vendidos" filter={(p) => !!p.bestseller} />;
 }
 
 export function FeaturedList({

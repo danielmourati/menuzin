@@ -792,36 +792,15 @@ function StorePage({ tenant, categories, products, pizzaSizes, pizzaDoughs, pizz
               onOpenCart={() => setCartOpen(true)}
             />
             <FeaturedScroller
-              products={products.filter((p) => p.featured)}
+              products={products.filter((p) => p.bestseller)}
               title="Mais vendidos"
+              showFlameIcon
               viewAllHref={`/${tenant.slug}/destaques`}
               onSelect={(p) => {
                 if (!canOrder) return;
                 openProductModal(p);
               }}
             />
-            {(() => {
-              const promoCatNames = new Set(
-                categories
-                  .filter((c) => {
-                    const n = c.name.toLowerCase();
-                    return n.includes("promo") || n.includes("oferta");
-                  })
-                  .map((c) => c.name),
-              );
-              const promoProducts = products.filter((p) => promoCatNames.has(p.category) && p.available);
-              return (
-                <FeaturedScroller
-                  products={promoProducts}
-                  title="Promoções"
-                  viewAllHref={`/${tenant.slug}/promocoes`}
-                  onSelect={(p) => {
-                    if (!canOrder) return;
-                    openProductModal(p);
-                  }}
-                />
-              );
-            })()}
 
           </>
         )}

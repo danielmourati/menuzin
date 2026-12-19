@@ -16,7 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Plus, Search, Edit2, Trash2, Star, Loader2, Pizza, Link2 as LinkIcon, Package, MessageSquare, Layers, ChevronLeft, ChevronRight, ArrowUp, ArrowDown, ChevronUp, ChevronDown, Settings2, Zap } from "lucide-react";
+import { Plus, Search, Edit2, Trash2, Flame, Loader2, Pizza, Link2 as LinkIcon, Package, MessageSquare, Layers, ChevronLeft, ChevronRight, ArrowUp, ArrowDown, ChevronUp, ChevronDown, Settings2, Zap } from "lucide-react";
 import { ReorderButtons } from "@/components/admin/ReorderButtons";
 import {
   PizzaCategoryConfigDialog,
@@ -383,7 +383,7 @@ function ProductsPage() {
     } else if (p.category_id !== catFilter) return false;
     if (statusFilter === "disponivel" && !p.available) return false;
     if (statusFilter === "indisponivel" && p.available) return false;
-    if (statusFilter === "destaque" && !p.featured) return false;
+    if (statusFilter === "destaque" && !(p as { bestseller?: boolean }).bestseller) return false;
     if (q && !p.name.toLowerCase().includes(q.toLowerCase())) return false;
     return true;
   }), [products, q, catFilter, statusFilter, pizzaCatIds]);
@@ -963,7 +963,7 @@ function ProductsPage() {
                   <SelectItem value="todos">Todos status</SelectItem>
                   <SelectItem value="disponivel">Disponíveis</SelectItem>
                   <SelectItem value="indisponivel">Indisponíveis</SelectItem>
-                  <SelectItem value="destaque">Em destaque</SelectItem>
+                  <SelectItem value="destaque">Mais vendidos</SelectItem>
                 </SelectContent>
               </Select>
             </CardContent>
@@ -1052,7 +1052,11 @@ function ProductsPage() {
                     {p.type === "pizza" && (p as { listed_as_flavor?: boolean | null }).listed_as_flavor == null && (
                       <Badge variant="outline" className="border-destructive/40 text-destructive">Sabor não definido</Badge>
                     )}
-                    {p.featured && <Badge className="bg-primary/15 text-primary border-0"><Star className="mr-1 h-3 w-3" /> Destaque</Badge>}
+                    {(p as { bestseller?: boolean }).bestseller && (
+                      <Badge className="bg-orange-500/15 text-orange-600 border-0">
+                        <Flame className="mr-1 h-3 w-3 fill-orange-500 text-orange-500" /> Mais vendido
+                      </Badge>
+                    )}
                     {!p.available && <Badge variant="destructive">Indisponível</Badge>}
                   </div>
                   <p className="text-xs text-muted-foreground">{p.category_id ? catNameById.get(p.category_id) ?? "—" : "—"}</p>
@@ -1286,15 +1290,9 @@ function ProductsPage() {
 
                   <div className="grid grid-cols-2 gap-2 pt-1">
                     <div className="flex items-center justify-between rounded-lg border bg-background p-2.5">
-                      <Label className="text-xs font-medium cursor-pointer">Disponível</Label>
-                      <Switch checked={editing.available} onCheckedChange={(v) => setEditing({ ...editing, available: v })} />
-                    </div>
-                    <div className="flex items-center justify-between rounded-lg border bg-background p-2.5">
-                      <Label className="text-xs font-medium cursor-pointer">Em destaque</Label>
-                      <Switch checked={editing.featured} onCheckedChange={(v) => setEditing({ ...editing, featured: v })} />
-                    </div>
-                    <div className="flex items-center justify-between rounded-lg border bg-background p-2.5">
-                      <Label className="text-xs font-medium cursor-pointer">🔥 Mais vendido</Label>
+                      <Label className="text-xs font-medium cursor-pointer flex items-center gap-1.5">
+                        <Flame className="h-3.5 w-3.5 fill-orange-500 text-orange-500" /> Mais vendido
+                      </Label>
                       <Switch checked={editing.bestseller} onCheckedChange={(v) => setEditing({ ...editing, bestseller: v })} />
                     </div>
                     <div className="flex items-center justify-between rounded-lg border bg-background p-2.5">
@@ -2048,20 +2046,18 @@ function PizzaProductForm({
 
             <div className="grid grid-cols-2 gap-2 pt-1">
               <label className="flex items-center justify-between rounded-lg border px-2.5 py-2 text-xs cursor-pointer">
-                <span>Em destaque</span>
-                <Switch checked={editing.featured} onCheckedChange={(v) => setEditing({ ...editing, featured: v })} />
-              </label>
-              <label className="flex items-center justify-between rounded-lg border px-2.5 py-2 text-xs cursor-pointer">
-                <span>🔥 Mais vendido</span>
+                <span className="flex items-center gap-1.5">
+                  <Flame className="h-3.5 w-3.5 fill-orange-500 text-orange-500" /> Mais vendido
+                </span>
                 <Switch checked={editing.bestseller} onCheckedChange={(v) => setEditing({ ...editing, bestseller: v })} />
               </label>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 items-center pt-1">
               <label className="flex items-center justify-between rounded-lg border px-2.5 py-2 text-xs cursor-pointer">
                 <span>Aceita observação</span>
                 <Switch checked={editing.allow_observations} onCheckedChange={(v) => setEditing({ ...editing, allow_observations: v })} />
               </label>
+            </div>
+
+            <div className="pt-1">
               <Input
                 value={editing.prep_time ?? ""}
                 onChange={(e) => setEditing({ ...editing, prep_time: e.target.value })}
