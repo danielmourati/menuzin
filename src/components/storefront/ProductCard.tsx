@@ -89,7 +89,7 @@ export function ProductCard({
         </div>
 
         <div className="relative flex min-w-0 flex-1 flex-col justify-center gap-1 py-1 pr-14">
-          <h3 className="line-clamp-2 text-[15px] font-bold leading-tight sm:text-[16px]">{product.name}</h3>{showCategory && product.category ? <p className="mt-0.5 truncate text-xs text-muted-foreground/80">{product.category}</p> : null}
+          <h3 className="break-words text-[15px] font-bold leading-snug sm:text-[16px]">{product.name}</h3>{showCategory && product.category ? <p className="mt-0.5 truncate text-xs text-muted-foreground/80">{product.category}</p> : null}
           {product.description && (
             <p className="line-clamp-2 text-sm text-muted-foreground">{product.description}</p>
           )}
@@ -180,12 +180,12 @@ export function ProductCard({
         )}
       </div>
 
-      <div className="relative flex flex-1 flex-col gap-0.5 p-2.5 pr-10">
-        <h3 className="line-clamp-2 text-[15px] font-bold leading-tight">{product.name}</h3>{showCategory && product.category ? <p className="mt-0.5 truncate text-xs text-muted-foreground/80">{product.category}</p> : null}
+      <div className="relative flex flex-1 flex-col gap-0.5 p-2.5">
+        <h3 className="break-words text-[15px] font-bold leading-snug">{product.name}</h3>{showCategory && product.category ? <p className="mt-0.5 truncate text-xs text-muted-foreground/80">{product.category}</p> : null}
         {product.description && (
           <p className="line-clamp-2 text-[13px] text-muted-foreground">{product.description}</p>
         )}
-        <div className="mt-1">
+        <div className="mt-auto pt-1 pr-10">
           {showFromPrefix ? (
             <div className="flex flex-wrap items-baseline gap-x-1">
               <span className="text-xs text-muted-foreground">A partir de</span>
