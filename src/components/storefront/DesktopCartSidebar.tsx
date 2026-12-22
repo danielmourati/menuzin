@@ -97,6 +97,7 @@ export function DesktopCartSidebar({
               onActivate={coupon.activateCoupon}
               onApply={() => void coupon.applyCoupon()}
               onRemove={coupon.removeCoupon}
+              allowManualEntry={false}
             />
           </>
         )}

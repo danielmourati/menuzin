@@ -18,6 +18,7 @@ type Props = {
   onActivate: (code: string) => void;
   onApply: () => void;
   onRemove: () => void;
+  allowManualEntry?: boolean;
   className?: string;
 };
 
@@ -35,6 +36,7 @@ export function CartCouponSection({
   onActivate,
   onApply,
   onRemove,
+  allowManualEntry = true,
   className = "",
 }: Props) {
   const activeCouponListed =
@@ -83,7 +85,7 @@ export function CartCouponSection({
             <XIcon className="h-4 w-4" />
           </Button>
         </div>
-      ) : (
+      ) : allowManualEntry ? (
         <div className="space-y-2">
           <div className="flex gap-2">
             <Input
@@ -109,7 +111,7 @@ export function CartCouponSection({
             </p>
           )}
         </div>
-      )}
+      ) : null}
     </div>
   );
 }
