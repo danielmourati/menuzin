@@ -2,22 +2,22 @@
 
 ## O que encontrei
 
-- A loja tem 120 pastéis (em 16 categorias) e todos usam hoje a mesma foto padrão.
+- A loja tem 120 pastéis (em 17 categorias) e todos usam hoje a mesma foto padrão.
 - Os 33 crepes usam hoje uma foto padrão (há duas fotos diferentes em uso na categoria).
 - Os 8 itens de "Mini Pastel (12 und)" não têm foto.
-- 85 dos 161 itens têm os ingredientes na descrição (ex.: Pastel Açoriano = bacon, carne e queijo coalho). Os demais têm o sabor no próprio nome (ex.: Pastel Calabresa).
-- O `pastel.json` descreve um pastel frito cortado ao meio, com uma metade sobre a outra, em prato claro, close com fundo desfocado e luz natural.
-- O `crepe.json` descreve o crepe no palito (massa prensada tipo waffle, dourada), segurado na diagonal, com banca de rua desfocada ao fundo.
+- O arquivo `pastelaojunin-pasteis-manifest.json` enviado traz exatamente esses 120 pastéis: os 120 identificadores existem na loja, sem repetição, e cada um tem o recheio, o nome do arquivo da foto e a descrição completa da imagem.
+- 119 descrições usam o mesmo enquadramento do `pastel.json` (uma unidade, cortada ao meio, prato claro, close, fundo desfocado) e mudam apenas o recheio. O "Pastel Vento" tem descrição própria: inteiro, sem recheio aparente.
+- Os 9 itens "Monte o seu" vêm com recheio misto (os de Frutos do Mar com camarão e caranguejo).
+- Só um item está marcado para revisão no arquivo: "Pastel Vento Completo", cujo recheio não está definido.
+- O arquivo não inclui os crepes; para eles vale o `crepe.json`: crepe no palito, massa prensada dourada, segurado na diagonal, banca de rua desfocada ao fundo.
 
 ## O que será feito
 
 ### Pastéis (120 fotos, uma por produto)
 
-1. Para cada pastel, montar a descrição do recheio a partir do nome e dos ingredientes cadastrados.
-2. Gerar uma foto com IA seguindo o `pastel.json`: sempre uma única unidade de pastel, cortada ao meio mostrando o recheio daquele sabor, mesmo prato, mesmo ângulo, mesma luz e mesmo fundo em todas — o cardápio fica uniforme e só o recheio muda.
-3. Sabores doces (chocolate, banana, doce de leite, goiabada, M&Ms etc.) recebem o recheio doce correspondente, no mesmo enquadramento.
-4. "Pastel Vento" aparece inteiro e vazio por dentro; "Monte o seu" (2, 3 e 4 sabores) recebe um pastel com recheio misto, sem sabor específico.
-5. Sabores sem ingredientes cadastrados e com nome que não diz o recheio (ex.: alguns Turísticos) recebem a versão genérica de recheio misto. Eles serão listados no final para você informar os ingredientes, se quiser.
+1. Gerar uma foto com IA para cada item do arquivo, usando a descrição da imagem exatamente como está nele.
+2. Salvar cada foto com o nome indicado no arquivo e ligá-la ao produto pelo identificador do arquivo.
+3. "Pastel Vento Completo": gerar com a descrição do arquivo como está. Ele entra na lista final de itens a conferir, para você informar os ingredientes e a foto ser refeita se precisar.
 
 ### Crepes (1 foto para os 33)
 
@@ -26,19 +26,19 @@
 
 ### Qualidade
 
-- Fotos em alta resolução, formato quadrado (o mesmo dos cards do cardápio), foco nítido no corte, massa com bolhas de fritura e brilho, recheio suculento e queijo derretido aparentes.
+- Fotos em alta resolução, formato quadrado (o mesmo dos cards do cardápio), foco nítido no corte, massa com bolhas de fritura e brilho, recheio suculento aparente.
 - Sem texto, logotipo, mãos extras ou mais de uma unidade na imagem.
-- Conferência visual por amostragem de cada categoria; fotos com defeito (duas unidades, recheio errado, aparência artificial) são refeitas.
+- Conferência visual de todas as fotos em folhas de contato por categoria; fotos com defeito (duas unidades, recheio errado, aparência artificial) são refeitas.
 
 ### Fora do escopo
 
-- Mini Pastel (12 und): continua como está, pois a porção tem 12 unidades e o pedido é de fotos com uma unidade só.
+- Mini Pastel (12 und): continua como está, pois não consta no arquivo e a porção tem 12 unidades.
 - Bebidas, sucos, batata, caldo, salgados e as outras lojas não são alterados.
 - Nomes, preços, descrições e ordem dos produtos não mudam.
 
 ## Ordem de execução
 
-1. Gerar 4 fotos-piloto (um salgado simples, um de vários sabores, um doce e o crepe) e conferir se o estilo segue os JSON.
+1. Gerar 4 fotos-piloto (um salgado simples, um de vários sabores, um doce e o crepe) e conferir se o estilo segue os arquivos.
 2. Gerar as demais em lotes, por categoria.
 3. Enviar as fotos para o armazenamento do app e atualizar os produtos apenas desta loja.
 4. Conferir no banco que os 120 pastéis e os 33 crepes ficaram com foto nova e abrir a página da loja para ver o resultado.
@@ -46,9 +46,9 @@
 
 ## Detalhes técnicos
 
-- Geração com `lovable image generate`, proporção 1:1, prompt base fixo derivado de cada JSON + trecho variável do recheio; uma chamada por imagem, até 5 em paralelo.
-- Upload com `lovable-assets create --batch`, nomes `pastelaojunin-pastel-<slug-do-produto>.jpg` e `pastelaojunin-crepe.jpg`.
-- Atualização por `UPDATE products SET image_url` com `VALUES (id, url)`, filtrando por `tenant_id` do `pastelaojunin` e pelas categorias de pastel/crepe.
+- Geração com `lovable image generate`, proporção 1:1, campo `prompt` do manifesto sem alteração; uma chamada por imagem, até 5 em paralelo, em execução de fundo com saída em `/tmp`.
+- Upload com `lovable-assets create --batch`, usando `asset_name` do manifesto e `pastelaojunin-crepe.jpg`.
+- Atualização por `UPDATE products SET image_url` com `VALUES (id, url)` a partir do `id` do manifesto, filtrando também por `tenant_id` do `pastelaojunin`; crepes pela categoria Crepes.
 - As fotos antigas não são apagadas do armazenamento (versões anteriores do app ainda apontam para elas).
 - São 121 imagens geradas; o saldo de créditos é verificado antes de iniciar o lote.
 
