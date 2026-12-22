@@ -3,6 +3,7 @@ import { z } from "zod";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { tryResolveEffectiveTenantId } from "@/lib/active-tenant.server";
+import { couponDiscount, couponMissingAmount, couponMinOrderMessage } from "@/lib/coupon-rules";
 
 const CodeSchema = z
   .string()
@@ -167,6 +168,7 @@ export type ValidatedCoupon = {
   discount: number;
   discount_type: "fixed" | "percent";
   discount_value: number;
+  min_order_total: number;
 };
 
 export const validateCoupon = createServerFn({ method: "POST" })
@@ -186,23 +188,17 @@ export const validateCoupon = createServerFn({ method: "POST" })
     if (coupon.valid_from && new Date(coupon.valid_from) > now) throw new Error("Cupom ainda não está válido");
     if (coupon.valid_until && new Date(coupon.valid_until) < now) throw new Error("Cupom expirado");
     if (coupon.max_uses != null && coupon.used_count >= coupon.max_uses) throw new Error("Cupom esgotado");
-    if (Number(coupon.min_order_total) > data.subtotal) {
-      throw new Error(`Pedido mínimo de R$ ${Number(coupon.min_order_total).toFixed(2)} para este cupom`);
-    }
+    if (couponMissingAmount(coupon, data.subtotal) > 0) throw new Error(couponMinOrderMessage(coupon));
 
     const value = Number(coupon.discount_value);
-    let discount =
-      coupon.discount_type === "percent"
-        ? (data.subtotal * value) / 100
-        : value;
-    discount = Math.min(discount, data.subtotal);
-    discount = Math.round(discount * 100) / 100;
+    const discount = couponDiscount(coupon, data.subtotal);
 
     return {
       code: coupon.code,
       discount,
       discount_type: coupon.discount_type as "fixed" | "percent",
       discount_value: value,
+      min_order_total: Number(coupon.min_order_total ?? 0),
     };
   });
 

@@ -57,7 +57,9 @@ import { changeDue } from "@/lib/cash-change";
 import { PixCheckout } from "@/components/payment/PixCheckout";
 import { CardCheckout } from "@/components/payment/CardCheckout";
 import { maskPhone } from "@/lib/masks";
-import { validateCoupon, type ValidatedCoupon } from "@/lib/coupons.functions";
+import { validateCoupon, listPublicCoupons, type ValidatedCoupon, type PublicCoupon } from "@/lib/coupons.functions";
+import { couponDiscount, couponMissingAmount } from "@/lib/coupon-rules";
+import { CartCouponList } from "@/components/storefront/CartCouponList";
 import {
   listPublicDeliveryZones,
   resolveDeliveryFee,
@@ -578,7 +580,32 @@ export function CartDrawer({
   const deliveryFee = isPresencaOnly ? 0 : (mode === "entrega" ? Number(feeResolution?.fee ?? 0) : 0);
   const deliveryAvailable = isPresencaOnly ? true : (mode !== "entrega" || (feeResolution?.available ?? false));
   const deliveryMinOrder = isPresencaOnly ? 0 : Number(feeResolution?.min_order_total ?? 0);
-  const discount = appliedCoupon ? Math.min(appliedCoupon.discount, subtotal) : 0;
+  // O desconto só vale com o pedido mínimo atingido para o subtotal atual dos itens.
+  const usableCoupon = appliedCoupon && couponMissingAmount(appliedCoupon, subtotal) === 0 ? appliedCoupon : null;
+  const discount = usableCoupon ? couponDiscount(usableCoupon, subtotal) : 0;
+
+  // Cupons ativos da loja, exibidos no carrinho para o cliente ativar.
+  const { data: publicCouponsData } = useQuery({
+    queryKey: ["public-coupons", effectiveSlug],
+    queryFn: () =>
+      effectiveSlug
+        ? listPublicCoupons({ data: { slug: effectiveSlug } })
+        : Promise.resolve({ coupons: [] as PublicCoupon[], requestedCoupon: null }),
+    enabled: !!effectiveSlug && open,
+    staleTime: 60_000,
+  });
+  const storeCoupons = publicCouponsData?.coupons ?? [];
+  const activeCouponListed = !!activeCouponCode && storeCoupons.some((c) => c.code.toUpperCase() === activeCouponCode);
+
+  const activateCoupon = (code: string) => {
+    setCouponHint(null);
+    setCouponInput(code);
+    setActiveCouponCode(code);
+    const c = storeCoupons.find((x) => x.code.toUpperCase() === code);
+    const missing = c ? couponMissingAmount(c, subtotal) : 0;
+    if (missing > 0) toast.info(`Cupom ${code} ativado. Faltam ${brl(missing)} em itens para o desconto valer.`);
+    else toast.success(`Cupom ${code} ativado!`);
+  };
   const total = Math.max(0, subtotal - discount) + deliveryFee;
 
   // Auto-valida e sincroniza o cupom ativo (vindo do storefront, URL ou storage)
@@ -837,6 +864,13 @@ export function CartDrawer({
 
   const handleContinueFromCart = () => {
     setReturnToReview(false);
+    if (activeCouponCode && !usableCoupon && !couponLoading && subtotal > 0) {
+      const c = storeCoupons.find((x) => x.code.toUpperCase() === activeCouponCode);
+      const missing = c ? couponMissingAmount(c, subtotal) : 0;
+      if (missing > 0) {
+        toast.info(`Cupom ${activeCouponCode} ainda não vale: faltam ${brl(missing)} em itens. O pedido segue sem desconto.`);
+      }
+    }
     if (!storeOpen && !schedulingEnabled) {
       return toast.error("Esta loja está fechada no momento.");
     }
@@ -1141,8 +1175,8 @@ export function CartDrawer({
 
     ensureOrderPromise.current = (async () => {
       try {
-        const targetCouponCode =
-          (appliedCoupon?.code || activeCouponCode || couponInput || "").trim().toUpperCase() || null;
+        // Só envia cupom já validado para o subtotal atual; abaixo do mínimo o pedido segue sem desconto.
+        const targetCouponCode = usableCoupon?.code.trim().toUpperCase() || null;
 
         const { createOrder } = await import("@/lib/orders.functions");
         const res = await createOrder({
@@ -1265,6 +1299,7 @@ export function CartDrawer({
             discount: Number(res.order.discount_amount ?? 0),
             discount_type: "fixed",
             discount_value: Number(res.order.discount_amount ?? 0),
+            min_order_total: 0,
           });
         }
         setDbOrderId(res.order.id);
@@ -1490,7 +1525,7 @@ export function CartDrawer({
         subtotal,
         deliveryFee,
         discountAmount: discount,
-        couponCode: appliedCoupon?.code ?? activeCouponCode ?? null,
+        couponCode: usableCoupon?.code ?? null,
         total,
         address:
           mode === "entrega"
@@ -1817,17 +1852,23 @@ export function CartDrawer({
                         <div className="flex items-center gap-2 font-semibold text-sm">
                           <Ticket className="h-4 w-4 text-primary" /> Cupom de desconto
                         </div>
-                        {activeCouponCode && !appliedCoupon && (
-                          <span className="text-[11px] font-mono text-primary font-bold">
-                            {activeCouponCode}
-                          </span>
+                        {usableCoupon && discount > 0 && (
+                          <span className="text-xs font-bold text-success">- {brl(discount)}</span>
                         )}
                       </div>
-                      {appliedCoupon ? (
+                      <CartCouponList
+                        coupons={storeCoupons}
+                        subtotal={subtotal}
+                        activeCode={activeCouponCode}
+                        loading={couponLoading}
+                        onActivate={activateCoupon}
+                        onRemove={removeCoupon}
+                      />
+                      {activeCouponListed ? null : usableCoupon ? (
                         <div className="flex items-center justify-between rounded-xl border border-success/40 bg-success/10 px-3.5 py-2.5">
                           <div className="text-sm">
                             <div className="flex items-center gap-2">
-                              <p className="font-mono font-bold text-success">{appliedCoupon.code}</p>
+                              <p className="font-mono font-bold text-success">{usableCoupon.code}</p>
                               <span className="rounded-md bg-success/20 px-1.5 py-0.5 text-[10px] font-bold text-success uppercase">
                                 Aplicado
                               </span>

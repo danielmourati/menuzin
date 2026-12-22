@@ -1,4 +1,5 @@
 import { computePdvDiscount } from "@/lib/pdv-discount";
+import { couponDiscount, couponMissingAmount, couponMinOrderMessage } from "@/lib/coupon-rules";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
@@ -168,13 +169,8 @@ export const createOrder = createServerFn({ method: "POST" })
       if (coupon.valid_from && new Date(coupon.valid_from) > now) throw new Error("Cupom ainda não está válido");
       if (coupon.valid_until && new Date(coupon.valid_until) < now) throw new Error("Cupom expirado");
       if (coupon.max_uses != null && coupon.used_count >= coupon.max_uses) throw new Error("Cupom esgotado");
-      if (Number(coupon.min_order_total) > subtotal) {
-        throw new Error(`Pedido mínimo de R$ ${Number(coupon.min_order_total).toFixed(2)} para este cupom`);
-      }
-      const value = Number(coupon.discount_value);
-      discountAmount = coupon.discount_type === "percent" ? (subtotal * value) / 100 : value;
-      discountAmount = Math.min(discountAmount, subtotal);
-      discountAmount = Math.round(discountAmount * 100) / 100;
+      if (couponMissingAmount(coupon, subtotal) > 0) throw new Error(couponMinOrderMessage(coupon));
+      discountAmount = couponDiscount(coupon, subtotal);
       appliedCode = coupon.code;
       appliedCouponId = coupon.id;
       appliedCouponUsedCount = Number(coupon.used_count ?? 0);
@@ -782,11 +778,7 @@ export const updateOrderItems = createServerFn({ method: "POST" })
     let discount = 0;
     if (o.coupon_code) {
       const { data: c } = await supabaseAdmin.from("coupons").select("*").eq("tenant_id", o.tenant_id).eq("code", o.coupon_code).maybeSingle();
-      if (c && Number(c.min_order_total) <= subtotal) {
-        const v = Number(c.discount_value);
-        discount = Math.min(c.discount_type === "percent" ? (subtotal * v) / 100 : v, subtotal);
-        discount = Math.round(discount * 100) / 100;
-      }
+      if (c) discount = couponDiscount(c, subtotal);
     }
     const fee = Number(o.delivery_fee ?? 0);
     const total = Math.round((Math.max(0, subtotal - discount) + fee) * 100) / 100;
