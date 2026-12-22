@@ -32,7 +32,7 @@ export function StoreSideMenu({
               <span className="text-sm font-bold">{tenant.logoLetter}</span>
             )}
           </div>
-          <h2 className="min-w-0 flex-1 truncate text-base font-bold">{tenant.name}</h2>
+          <h2 className="min-w-0 flex-1 break-words text-base font-bold leading-snug">{tenant.name}</h2>
         </div>
 
         {/* Items */}

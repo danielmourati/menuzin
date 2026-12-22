@@ -701,9 +701,9 @@ function StorePage({ tenant, categories, products, pizzaSizes, pizzaDoughs, pizz
               {/* Nome + status + rating */}
               <div className="min-w-0 flex-1">
                 <div className="flex items-start justify-between gap-2">
-                  <p className="truncate text-xl font-bold leading-tight md:text-2xl">{tenant.name}</p>
+                  <p className="min-w-0 break-words text-xl font-bold leading-tight md:text-2xl">{tenant.name}</p>
                   {tenant.ratingAvg != null && (tenant.ratingCount ?? 0) > 0 && (
-                    <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-bold text-amber-500 md:text-xs">
+                    <span className="mt-1 inline-flex shrink-0 items-center gap-0.5 text-[11px] font-bold text-amber-500 md:text-xs">
                       <Star className="h-3 w-3 fill-current" />
                       {tenant.ratingAvg.toFixed(1).replace(".", ",")}
                     </span>
@@ -849,7 +849,7 @@ function StorePage({ tenant, categories, products, pizzaSizes, pizzaDoughs, pizz
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs font-bold leading-tight">{tenant.name}</p>
+                    <p className="line-clamp-2 break-words text-xs font-bold leading-tight">{tenant.name}</p>
                     <p className={`flex items-center gap-1 text-[10px] font-semibold ${storeOpen ? "text-success" : "text-destructive"}`}>
                       <span className={`inline-block h-1.5 w-1.5 rounded-full ${storeOpen ? "bg-success" : "bg-destructive"}`} />
                       {storeOpen ? "Aberta" : "Fechada"}
