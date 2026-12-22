@@ -135,7 +135,7 @@ export function OrderCard({
           )}
           {order.mode === "consumo_local" && order.table && (
             <span className="flex items-center gap-0.5 font-semibold text-primary">
-              <Utensils className="h-2.5 w-2.5" /> Mesa {order.table}
+              <Utensils className="h-2.5 w-2.5" /> {/^mesa\b/i.test(order.table.trim()) ? order.table.trim() : `Mesa ${order.table.trim()}`}
             </span>
           )}
         </div>
