@@ -1,7 +1,7 @@
 import { normalizeSearch } from "@/lib/utils";
 import { isHidden } from "@/lib/feature-flags";
 import { useState, useMemo, useEffect, useRef } from "react";
-import { computeStoreOpen } from "@/lib/store-hours";
+import { computeStoreOpen, getTodayHoursLabel } from "@/lib/store-hours";
 import { z } from "zod";
 
 import { Outlet, createFileRoute, useRouterState, Link } from "@tanstack/react-router";
@@ -51,6 +51,7 @@ import { useCart, type CartItem } from "@/lib/cart-context";
 import { brl } from "@/lib/format";
 import { ProductCard } from "@/components/storefront/ProductCard";
 import { ProductModal } from "@/components/storefront/ProductModal";
+import { StoreClosedNotice } from "@/components/storefront/StoreClosedNotice";
 import { PizzaFlavorCountSelector } from "@/components/storefront/PizzaFlavorCountSelector";
 import { PromoModal } from "@/components/storefront/PromoModal";
 import { PushPermissionBanner } from "@/components/storefront/PushPermissionBanner";
@@ -282,6 +283,7 @@ function StorePage({ tenant, categories, products, pizzaSizes, pizzaDoughs, pizz
   const [modalInitialFlavorIds, setModalInitialFlavorIds] = useState<string[] | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
   const [cartEntry, setCartEntry] = useState<"cart" | "checkout">("cart");
+  const [closedNoticeOpen, setClosedNoticeOpen] = useState(false);
 
   const openProductModal = (
     product: Product,
@@ -465,6 +467,22 @@ function StorePage({ tenant, categories, products, pizzaSizes, pizzaDoughs, pizz
   );
   // Com agendamento ativo (somente Retirada), a loja aceita pedidos agendados mesmo fechada.
   const canOrder = storeOpen || (tenant.plan === "pro" && !!tenant.schedulingEnabled && !!tenant.acceptsTakeout);
+  const closedNoticeKey = `closed_notice_seen_${tenant.id}`;
+  const todayHoursLabel = getTodayHoursLabel(tenant.hoursSchedule);
+
+  useEffect(() => {
+    if (storeOpen) {
+      setClosedNoticeOpen(false);
+      return;
+    }
+    if (window.sessionStorage.getItem(closedNoticeKey)) return;
+    setClosedNoticeOpen(true);
+  }, [storeOpen, closedNoticeKey]);
+
+  const handleClosedNoticeOpenChange = (open: boolean) => {
+    setClosedNoticeOpen(open);
+    if (!open) window.sessionStorage.setItem(closedNoticeKey, "1");
+  };
 
 
 
@@ -806,7 +824,10 @@ function StorePage({ tenant, categories, products, pizzaSizes, pizzaDoughs, pizz
               showFlameIcon
               viewAllHref={`/${tenant.slug}/destaques`}
               onSelect={(p) => {
-                if (!canOrder) return;
+                if (!canOrder) {
+                  setClosedNoticeOpen(true);
+                  return;
+                }
                 openProductModal(p);
               }}
             />
@@ -1093,7 +1114,10 @@ function StorePage({ tenant, categories, products, pizzaSizes, pizzaDoughs, pizz
                           selectable={canPickInline}
                           selected={isChecked}
                           onClick={() => {
-                            if (!canOrder) return;
+                            if (!canOrder) {
+                              setClosedNoticeOpen(true);
+                              return;
+                            }
                             if (canPickInline) {
                               const nextIds = isChecked
                                 ? draftIds.filter((id) => id !== p.id)
@@ -1228,6 +1252,12 @@ function StorePage({ tenant, categories, products, pizzaSizes, pizzaDoughs, pizz
           <p className="text-sm font-semibold text-destructive">Loja fechada — pedidos indisponíveis</p>
         </div>
       )}
+
+      <StoreClosedNotice
+        open={closedNoticeOpen}
+        onOpenChange={handleClosedNoticeOpenChange}
+        hoursLabel={todayHoursLabel}
+      />
 
       <ProductModal
         product={selectedProduct}

@@ -1,3 +1,8 @@
+# Aviso de loja fechada
+- [x] Criar o modal com a paleta Menuzin, texto aprovado e horário configurado.
+- [x] Abrir na primeira entrada e nos cliques bloqueados, preservando agendamento.
+- [x] Testar horários, primeira entrada, cliques e visual em celular e desktop.
+
 # Sacola lateral no desktop
 - [x] Compartilhar lista de itens e cupom entre a sacola e o checkout.
 - [x] Criar sacola lateral fixa com edição, totais e continuação direta.

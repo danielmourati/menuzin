@@ -100,6 +100,15 @@ export type StoreOpenResult = {
   reason: string;
 };
 
+export function getTodayHoursLabel(hoursSchedule: unknown, now: Date = new Date()): string {
+  const schedule = normalizeSchedule(hoursSchedule);
+  if (!schedule.some((day) => day.enabled)) return "Horário não informado";
+  const { weekday } = nowInSaoPaulo(now);
+  const today = schedule.find((day) => day.weekday === weekday);
+  if (!today?.enabled) return "Fechado hoje";
+  return `${today.open} às ${today.close}`;
+}
+
 export function computeStoreOpen(t: StoreOpenInput, now: Date = new Date()): StoreOpenResult {
   const mode: OpenMode = t.openMode === "open" || t.openMode === "closed" ? t.openMode : "auto";
   if (mode === "open") {
