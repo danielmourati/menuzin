@@ -1,7 +1,7 @@
 import { Check, Ticket } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { brl } from "@/lib/format";
-import { couponMissingAmount } from "@/lib/coupon-rules";
+import { canActivateCoupon, couponMissingAmount } from "@/lib/coupon-rules";
 import type { PublicCoupon } from "@/lib/coupons.functions";
 
 type Props = {
@@ -22,7 +22,7 @@ export function CartCouponList({ coupons, subtotal, activeCode, loading, onActiv
         const code = c.code.toUpperCase();
         const isActive = activeCode === code;
         const missing = couponMissingAmount(c, subtotal);
-        const reached = missing <= 0;
+        const reached = canActivateCoupon(c, subtotal);
         const applied = isActive && reached;
         const label = c.discount_type === "percent" ? `${c.discount_value}% OFF` : `${brl(c.discount_value)} OFF`;
         const progress = c.min_order_total > 0 ? Math.min(100, Math.round((subtotal / c.min_order_total) * 100)) : 100;
@@ -48,7 +48,7 @@ export function CartCouponList({ coupons, subtotal, activeCode, loading, onActiv
                   Remover
                 </Button>
               ) : (
-                <Button size="sm" className="h-8 shrink-0" disabled={loading} onClick={() => onActivate(code)}>
+                <Button size="sm" className="h-8 shrink-0" disabled={loading || !reached} onClick={() => onActivate(code)}>
                   Ativar
                 </Button>
               )}

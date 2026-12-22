@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { couponDiscount, couponMissingAmount, couponMinOrderMessage } from "../src/lib/coupon-rules";
+import { canActivateCoupon, couponDiscount, couponMissingAmount, couponMinOrderMessage } from "../src/lib/coupon-rules";
 
 const junin = { discount_type: "percent", discount_value: 5, min_order_total: 50 };
 
@@ -11,6 +11,10 @@ describe("pedido mínimo do cupom", () => {
   it("subtotal R$ 50 atinge o mínimo → 5% = R$ 2,50", () => {
     expect(couponMissingAmount(junin, 50)).toBe(0);
     expect(couponDiscount(junin, 50)).toBe(2.5);
+  });
+  it("Ativar só é liberado quando o subtotal atinge o valor mínimo", () => {
+    expect(canActivateCoupon(junin, 49.99)).toBe(false);
+    expect(canActivateCoupon(junin, 50)).toBe(true);
   });
   it("um centavo abaixo do mínimo não recebe desconto", () => {
     expect(couponDiscount(junin, 49.99)).toBe(0);

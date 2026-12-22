@@ -14,6 +14,11 @@ export function couponMissingAmount(coupon: CouponRule, subtotal: number): numbe
   return Math.max(0, cents(min - subtotal));
 }
 
+/** A ativação manual só é permitida quando o pedido mínimo já foi atingido. */
+export function canActivateCoupon(coupon: CouponRule, subtotal: number): boolean {
+  return couponMissingAmount(coupon, subtotal) === 0;
+}
+
 /** Desconto do cupom para o subtotal; 0 enquanto o pedido mínimo não for atingido. */
 export function couponDiscount(coupon: CouponRule, subtotal: number): number {
   if (subtotal <= 0 || couponMissingAmount(coupon, subtotal) > 0) return 0;
