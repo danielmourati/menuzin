@@ -1,3 +1,9 @@
+# Sacola lateral no desktop
+- [x] Compartilhar lista de itens e cupom entre a sacola e o checkout.
+- [x] Criar sacola lateral fixa com edição, totais e continuação direta.
+- [x] Adaptar a vitrine desktop e preservar o carrinho móvel.
+- [x] Conferir os fluxos no navegador em desktop e celular.
+
 # Fotos Pastelão Junin
 - [x] Gerar e revisar as 120 fotos individuais de pastéis conforme o manifesto e aplicar exclusivamente ao Pastelão Junin.
 - [x] Aplicar a foto genérica de crepe conforme crepe.json aos 33 produtos de crepe.

@@ -47,7 +47,7 @@ function getCategoryIcon(name: string): ComponentType<SVGProps<SVGSVGElement>> {
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { useCart } from "@/lib/cart-context";
+import { useCart, type CartItem } from "@/lib/cart-context";
 import { brl } from "@/lib/format";
 import { ProductCard } from "@/components/storefront/ProductCard";
 import { ProductModal } from "@/components/storefront/ProductModal";
@@ -59,6 +59,7 @@ import { getActivePromoModal } from "@/lib/promo-modal.functions";
 import { useQuery } from "@tanstack/react-query";
 import { FeaturedScroller } from "@/components/storefront/FeaturedScroller";
 import { CartDrawer } from "@/components/storefront/CartDrawer";
+import { DesktopCartSidebar } from "@/components/storefront/DesktopCartSidebar";
 import { AiOrderChatLauncher } from "@/components/storefront/AiOrderChat";
 import { ReceiveModeBar } from "@/components/storefront/ReceiveModeBar";
 import { RecentOrdersSection } from "@/components/storefront/RecentOrdersSection";
@@ -280,6 +281,7 @@ function StorePage({ tenant, categories, products, pizzaSizes, pizzaDoughs, pizz
   const [modalInitialFlavorCount, setModalInitialFlavorCount] = useState<number | null>(null);
   const [modalInitialFlavorIds, setModalInitialFlavorIds] = useState<string[] | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
+  const [cartEntry, setCartEntry] = useState<"cart" | "checkout">("cart");
 
   const openProductModal = (
     product: Product,
@@ -290,6 +292,11 @@ function StorePage({ tenant, categories, products, pizzaSizes, pizzaDoughs, pizz
     setModalInitialFlavorCount(flavorCount);
     setModalInitialFlavorIds(flavorIds);
     setModalOpen(true);
+  };
+  const editCartItem = (item: CartItem) => {
+    setCartOpen(false);
+    const fresh = products.find((product) => product.id === item.product.id) ?? item.product;
+    openProductModal(fresh);
   };
   const [viewMode, setViewMode] = useState<"grid" | "list">("list");
   const [visibleCat, setVisibleCat] = useState<string>("Todos");
@@ -580,7 +587,7 @@ function StorePage({ tenant, categories, products, pizzaSizes, pizzaDoughs, pizz
     };
 
   return (
-    <div className="min-h-screen bg-background pb-32">
+    <div className="min-h-screen bg-background pb-32 lg:pb-8">
       {/* Imagem de Capa (Cover Photo) atrás / acima */}
       <div
         className="relative w-full min-h-[11rem] md:min-h-[14rem] bg-muted bg-cover bg-center overflow-visible"
@@ -593,7 +600,7 @@ function StorePage({ tenant, categories, products, pizzaSizes, pizzaDoughs, pizz
         <div className="absolute inset-0 bg-black/25" />
 
         {/* Container para os botões do cabeçalho sobre a capa */}
-        <div className="container mx-auto max-w-3xl px-4 pt-3 pb-4 flex items-center justify-between gap-2 relative z-10">
+        <div className="container mx-auto max-w-3xl lg:max-w-6xl px-4 pt-3 pb-4 flex items-center justify-between gap-2 relative z-10">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <button
               type="button"
@@ -639,7 +646,7 @@ function StorePage({ tenant, categories, products, pizzaSizes, pizzaDoughs, pizz
 
       </div>
 
-      <div className="container mx-auto max-w-3xl px-4">
+      <div className="container mx-auto max-w-3xl lg:max-w-6xl px-4">
         {/* Banner de cupom promocional indisponível no storefront */}
         {unavailableCouponNotice && (
           <div className="relative z-10 -mt-2 mb-4 flex items-start gap-3 rounded-2xl border border-destructive/30 bg-destructive/10 p-3.5 text-sm text-destructive shadow-xs">
@@ -672,6 +679,8 @@ function StorePage({ tenant, categories, products, pizzaSizes, pizzaDoughs, pizz
           </div>
         )}
 
+        <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start lg:gap-6">
+          <div className="min-w-0">
         {/* Card de informações da loja */}
         <div className="relative z-10 -mt-6 mb-4">
           <button
@@ -1063,7 +1072,7 @@ function StorePage({ tenant, categories, products, pizzaSizes, pizzaDoughs, pizz
                   <div
                     className={
                       viewMode === "grid"
-                        ? "grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5"
+                        ? "grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4"
                         : "flex flex-col gap-3"
                     }
                   >
@@ -1121,6 +1130,20 @@ function StorePage({ tenant, categories, products, pizzaSizes, pizzaDoughs, pizz
               );
             })
           )}
+        </div>
+          </div>
+          <aside className="relative z-10 -mt-6 hidden lg:block lg:self-stretch">
+            <DesktopCartSidebar
+              slug={tenant.slug}
+              canOrder={canOrder}
+              checkoutOpen={cartOpen}
+              onContinue={() => {
+                setCartEntry("checkout");
+                setCartOpen(true);
+              }}
+              onEditItem={editCartItem}
+            />
+          </aside>
         </div>
       </div>
 
@@ -1187,7 +1210,7 @@ function StorePage({ tenant, categories, products, pizzaSizes, pizzaDoughs, pizz
       {canOrder && count > 0 && (
         <button
           onClick={() => setCartOpen(true)}
-          className="fixed inset-x-0 bottom-0 z-40 flex items-center justify-between bg-primary px-5 py-3.5 text-primary-foreground shadow-[var(--shadow-pop)]"
+          className="fixed inset-x-0 bottom-0 z-40 flex items-center justify-between bg-primary px-5 py-3.5 text-primary-foreground shadow-[var(--shadow-pop)] lg:hidden"
         >
           <div className="text-left">
             <p className="text-xs opacity-90">Subtotal</p>
@@ -1241,14 +1264,14 @@ function StorePage({ tenant, categories, products, pizzaSizes, pizzaDoughs, pizz
       />
       <CartDrawer
         open={cartOpen && canOrder}
-        onOpenChange={setCartOpen}
+        onOpenChange={(open) => {
+          setCartOpen(open);
+          if (!open) setCartEntry("cart");
+        }}
         tenant={tenant}
         storeOpen={storeOpen}
-        onEditItem={(item) => {
-          setCartOpen(false);
-          const fresh = products.find((p) => p.id === item.product.id) ?? item.product;
-          openProductModal(fresh);
-        }}
+        entry={cartEntry}
+        onEditItem={editCartItem}
       />
       {!isHidden("aiAgent") && canOrder && storeOpen && <AiOrderChatLauncher slug={tenant.slug} />}
       <MobileBottomNav

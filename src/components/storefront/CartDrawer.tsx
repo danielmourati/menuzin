@@ -9,9 +9,6 @@ import { getMpDeviceId, loadMpSecurityScript } from "@/lib/mp-device";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  Minus,
-  Plus,
-  Trash2,
   ShoppingBag,
   ArrowLeft,
   ChevronRight,
@@ -26,9 +23,7 @@ import {
   MapPin,
   Home,
   Map,
-  Ticket,
   Loader2,
-  X as XIcon,
   Eraser,
   Clock,
   CreditCard,
@@ -57,9 +52,10 @@ import { changeDue } from "@/lib/cash-change";
 import { PixCheckout } from "@/components/payment/PixCheckout";
 import { CardCheckout } from "@/components/payment/CardCheckout";
 import { maskPhone } from "@/lib/masks";
-import { validateCoupon, listPublicCoupons, type ValidatedCoupon, type PublicCoupon } from "@/lib/coupons.functions";
-import { couponDiscount, couponMissingAmount } from "@/lib/coupon-rules";
-import { CartCouponList } from "@/components/storefront/CartCouponList";
+import { couponMissingAmount } from "@/lib/coupon-rules";
+import { useCartCoupon } from "@/hooks/use-cart-coupon";
+import { CartItemsList } from "@/components/storefront/CartItemsList";
+import { CartCouponSection } from "@/components/storefront/CartCouponSection";
 import {
   listPublicDeliveryZones,
   resolveDeliveryFee,
@@ -126,18 +122,20 @@ export function CartDrawer({
   onOpenChange,
   tenant: storefrontTenant,
   storeOpen = true,
+  entry = "cart",
   onEditItem,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   tenant?: Tenant;
   storeOpen?: boolean;
+  entry?: "cart" | "checkout";
   onEditItem?: (item: CartItem) => void;
 }) {
   const { slug } = useParams({ strict: false }) as { slug?: string };
   const effectiveSlug = (storefrontTenant?.slug || slug || "").toLowerCase();
   const navigate = useNavigate();
-  const { items, update, remove, subtotal, clear, activeCouponCode, setActiveCouponCode, clearActiveCoupon } = useCart();
+  const { items, update, remove, subtotal, clear } = useCart();
   const [step, setStep] = useState<Step>("cart");
   const [history, setHistory] = useState<Step[]>([]);
   const [returnToReview, setReturnToReview] = useState(false);
@@ -201,12 +199,6 @@ export function CartDrawer({
   const [paymentWhen, setPaymentWhen] = useState<"agora" | "na_retirada" | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<string>("PIX");
   const [generalNote, setGeneralNote] = useState("");
-
-  // Coupon
-  const [couponInput, setCouponInput] = useState("");
-  const [appliedCoupon, setAppliedCoupon] = useState<ValidatedCoupon | null>(null);
-  const [couponLoading, setCouponLoading] = useState(false);
-  const [couponHint, setCouponHint] = useState<string | null>(null);
 
   // Submit + CEP lookup
   const [submitting, setSubmitting] = useState(false);
@@ -580,118 +572,24 @@ export function CartDrawer({
   const deliveryFee = isPresencaOnly ? 0 : (mode === "entrega" ? Number(feeResolution?.fee ?? 0) : 0);
   const deliveryAvailable = isPresencaOnly ? true : (mode !== "entrega" || (feeResolution?.available ?? false));
   const deliveryMinOrder = isPresencaOnly ? 0 : Number(feeResolution?.min_order_total ?? 0);
-  // O desconto só vale com o pedido mínimo atingido para o subtotal atual dos itens.
-  const usableCoupon = appliedCoupon && couponMissingAmount(appliedCoupon, subtotal) === 0 ? appliedCoupon : null;
-  const discount = usableCoupon ? couponDiscount(usableCoupon, subtotal) : 0;
-
-  // Cupons ativos da loja, exibidos no carrinho para o cliente ativar.
-  const { data: publicCouponsData } = useQuery({
-    queryKey: ["public-coupons", effectiveSlug],
-    queryFn: () =>
-      effectiveSlug
-        ? listPublicCoupons({ data: { slug: effectiveSlug } })
-        : Promise.resolve({ coupons: [] as PublicCoupon[], requestedCoupon: null }),
-    enabled: !!effectiveSlug && open,
-    staleTime: 60_000,
-  });
-  const storeCoupons = publicCouponsData?.coupons ?? [];
-  const activeCouponListed = !!activeCouponCode && storeCoupons.some((c) => c.code.toUpperCase() === activeCouponCode);
-
-  const activateCoupon = (code: string) => {
-    setCouponHint(null);
-    setCouponInput(code);
-    setActiveCouponCode(code);
-    const c = storeCoupons.find((x) => x.code.toUpperCase() === code);
-    const missing = c ? couponMissingAmount(c, subtotal) : 0;
-    if (missing > 0) toast.info(`Cupom ${code} ativado. Faltam ${brl(missing)} em itens para o desconto valer.`);
-    else toast.success(`Cupom ${code} ativado!`);
-  };
+  const {
+    activeCouponCode,
+    appliedCoupon,
+    setAppliedCoupon,
+    couponInput,
+    couponLoading,
+    couponHint,
+    storeCoupons,
+    usableCoupon,
+    discount,
+    activateCoupon,
+    applyCoupon,
+    changeCouponInput,
+    resetCoupon,
+    removeCoupon,
+    clearActiveCoupon,
+  } = useCartCoupon({ slug: effectiveSlug, subtotal, enabled: open });
   const total = Math.max(0, subtotal - discount) + deliveryFee;
-
-  // Auto-valida e sincroniza o cupom ativo (vindo do storefront, URL ou storage)
-  useEffect(() => {
-    if (!open || !effectiveSlug) return;
-    const targetCode = (activeCouponCode || couponInput || "").trim().toUpperCase();
-    if (!targetCode) {
-      setAppliedCoupon(null);
-      setCouponHint(null);
-      return;
-    }
-
-    if (!couponInput && activeCouponCode) {
-      setCouponInput(activeCouponCode);
-    }
-
-    if (subtotal <= 0) {
-      setAppliedCoupon(null);
-      setCouponHint(null);
-      return;
-    }
-
-    let cancelled = false;
-    setCouponLoading(true);
-    validateCoupon({
-      data: { tenant_slug: effectiveSlug, code: targetCode, subtotal },
-    })
-      .then((res) => {
-        if (cancelled) return;
-        setAppliedCoupon(res);
-        setCouponHint(null);
-      })
-      .catch((err: Error) => {
-        if (cancelled) return;
-        setAppliedCoupon(null);
-        if (err.message && err.message.toLowerCase().includes("pedido mínimo")) {
-          setCouponHint(err.message);
-        } else {
-          setCouponHint(null);
-          if (activeCouponCode && targetCode === activeCouponCode) {
-            clearActiveCoupon();
-            toast.error(`Cupom indisponível: ${err.message || "este cupom foi desativado ou expirou."}`);
-          }
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setCouponLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [open, effectiveSlug, activeCouponCode, subtotal]);
-
-  const applyCoupon = async () => {
-    const code = couponInput.trim().toUpperCase();
-    if (!code || !effectiveSlug) return;
-    setCouponLoading(true);
-    setCouponHint(null);
-    try {
-      const res = await validateCoupon({
-        data: { tenant_slug: effectiveSlug, code, subtotal },
-      });
-      setAppliedCoupon(res);
-      setActiveCouponCode(res.code);
-      toast.success(`Cupom ${res.code} aplicado!`);
-    } catch (e) {
-      setAppliedCoupon(null);
-      const msg = (e as Error).message || "Cupom inválido";
-      if (msg.toLowerCase().includes("pedido mínimo")) {
-        setActiveCouponCode(code);
-        setCouponHint(msg);
-      } else {
-        toast.error(msg);
-      }
-    } finally {
-      setCouponLoading(false);
-    }
-  };
-
-  const removeCoupon = () => {
-    setAppliedCoupon(null);
-    setCouponInput("");
-    setCouponHint(null);
-    clearActiveCoupon();
-  };
 
   // Dynamic CEP search (ViaCEP) with debounce + abort.
   useEffect(() => {
@@ -761,10 +659,7 @@ export function CartDrawer({
     setEmail("");
     setDoc("");
     setGeneralNote("");
-    setCouponInput("");
-    setAppliedCoupon(null);
-    setCouponHint(null);
-    clearActiveCoupon();
+    removeCoupon();
     setPaymentWhen(null);
     setPaymentMethod("PIX");
     setSelectedMethod(null);
@@ -810,9 +705,7 @@ export function CartDrawer({
     setPixData(null);
     setCardData(null);
     setSelectedMethod(null);
-    setAppliedCoupon(null);
-    setCouponHint(null);
-    setCouponInput("");
+    resetCoupon();
   };
 
   const modeLabelMap: Record<Mode, string> = {
@@ -909,6 +802,21 @@ export function CartDrawer({
     }
     goTo("mode");
   };
+
+  const handledCheckoutEntry = useRef(false);
+  useEffect(() => {
+    if (!open) {
+      handledCheckoutEntry.current = false;
+      return;
+    }
+    if (entry !== "checkout" || handledCheckoutEntry.current) return;
+    // Com cupom ativo, aguarda a validação para seguir com o desconto correto.
+    if (activeCouponCode && subtotal > 0 && !appliedCoupon && !couponHint) return;
+    handledCheckoutEntry.current = true;
+    handleContinueFromCart();
+    // A entrada direta avança uma vez por abertura, com o estado desse render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, entry, activeCouponCode, subtotal, appliedCoupon, couponHint]);
 
   const selectMode = (m: Mode) => {
     if (!storeOpen && m !== "retirada") {
@@ -1755,172 +1663,29 @@ export function CartDrawer({
               ) : (
                 <div className="bg-card">
                   <UpsellSuggestions onViewAll={() => onOpenChange(false)} />
-                  <div className="divide-y">
-                    {items.map((i) => {
-                      const unit = computeUnitPrice(i);
-                      const detailParts: string[] = [];
-                      if (i.size) detailParts.push(i.size.name);
-                      if (i.flavors && i.flavors.length)
-                        detailParts.push(i.flavors.map((f) => f.name).join(" + "));
-                      if (i.groupOptions && i.groupOptions.length)
-                        detailParts.push(i.groupOptions.map((o) => o.name).join(", "));
-                      if (i.addons.length) detailParts.push(i.addons.map((a) => a.name).join(", "));
-                      const isFreeGift = i.note === "🎁 Brinde";
-                      return (
-                        <div key={i.uid} className="px-4 py-4">
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="min-w-0 flex-1">
-                              <p className="font-semibold leading-tight">
-                                {i.product.name}
-                                {isFreeGift && (
-                                  <span className="ml-2 rounded-full bg-success/15 px-2 py-0.5 text-[10px] font-bold uppercase text-success">
-                                    Brinde
-                                  </span>
-                                )}
-                              </p>
-                              {detailParts.length > 0 && (
-                                <p className="mt-0.5 text-xs text-muted-foreground">
-                                  {detailParts.join(" · ")}
-                                </p>
-                              )}
-                              <p className="mt-2 font-bold">
-                                {isFreeGift ? "Grátis" : brl(unit * i.qty)}
-                              </p>
-                            </div>
-                            {!isFreeGift && (
-                              <button
-                                className="text-sm font-semibold text-primary"
-                                onClick={() => {
-                                  if (onEditItem) {
-                                    remove(i.uid);
-                                    onEditItem(i);
-                                  } else {
-                                    onOpenChange(false);
-                                  }
-                                }}
-                              >
-                                Alterar
-                              </button>
-                            )}
-                          </div>
-                          {!isFreeGift && (
-                            <div className="mt-3 flex justify-end">
-                              <div className="flex items-center gap-2 rounded-lg bg-muted px-2 py-1">
-                                <Button
-                                  size="icon"
-                                  variant="ghost"
-                                  className="h-7 w-7 text-primary"
-                                  onClick={() =>
-                                    i.qty === 1 ? remove(i.uid) : update(i.uid, i.qty - 1)
-                                  }
-                                >
-                                  {i.qty === 1 ? (
-                                    <Trash2 className="h-4 w-4" />
-                                  ) : (
-                                    <Minus className="h-4 w-4" />
-                                  )}
-                                </Button>
-                                <span className="w-6 text-center text-sm font-semibold">
-                                  {i.qty}
-                                </span>
-                                <Button
-                                  size="icon"
-                                  variant="ghost"
-                                  className="h-7 w-7 text-primary"
-                                  onClick={() => update(i.uid, i.qty + 1)}
-                                >
-                                  <Plus className="h-4 w-4" />
-                                </Button>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                    <div className="px-4 py-6 text-center">
-                      <button
-                        onClick={() => onOpenChange(false)}
-                        className="text-sm font-bold text-primary"
-                      >
-                        Adicionar mais itens
-                      </button>
-                    </div>
+                  <CartItemsList
+                    items={items}
+                    onUpdate={update}
+                    onRemove={remove}
+                    onEditItem={onEditItem}
+                    onAddMore={() => onOpenChange(false)}
+                  />
 
-                    {/* Cupom de desconto */}
-                    <div className="mx-4 mb-4 rounded-2xl border bg-card p-4">
-                      <div className="mb-2 flex items-center justify-between">
-                        <div className="flex items-center gap-2 font-semibold text-sm">
-                          <Ticket className="h-4 w-4 text-primary" /> Cupom de desconto
-                        </div>
-                        {usableCoupon && discount > 0 && (
-                          <span className="text-xs font-bold text-success">- {brl(discount)}</span>
-                        )}
-                      </div>
-                      <CartCouponList
-                        coupons={storeCoupons}
-                        subtotal={subtotal}
-                        activeCode={activeCouponCode}
-                        loading={couponLoading}
-                        onActivate={activateCoupon}
-                        onRemove={removeCoupon}
-                      />
-                      {activeCouponListed ? null : usableCoupon ? (
-                        <div className="flex items-center justify-between rounded-xl border border-success/40 bg-success/10 px-3.5 py-2.5">
-                          <div className="text-sm">
-                            <div className="flex items-center gap-2">
-                              <p className="font-mono font-bold text-success">{usableCoupon.code}</p>
-                              <span className="rounded-md bg-success/20 px-1.5 py-0.5 text-[10px] font-bold text-success uppercase">
-                                Aplicado
-                              </span>
-                            </div>
-                            <p className="text-xs text-success font-medium mt-0.5">
-                              Desconto de {brl(discount)} aplicado
-                            </p>
-                          </div>
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-8 w-8 text-success hover:bg-success/20"
-                            onClick={removeCoupon}
-                            title="Remover cupom"
-                          >
-                            <XIcon className="h-4 w-4" />
-                          </Button>
-                        </div>
-                      ) : (
-                        <div className="space-y-2">
-                          <div className="flex gap-2">
-                            <Input
-                              value={couponInput}
-                              onChange={(e) => {
-                                setCouponInput(e.target.value.toUpperCase());
-                                setCouponHint(null);
-                              }}
-                              placeholder="Digite o código"
-                              className="h-10 uppercase font-mono"
-                              maxLength={40}
-                            />
-                            <Button
-                              onClick={applyCoupon}
-                              disabled={couponLoading || !couponInput}
-                              className="h-10 px-4"
-                            >
-                              {couponLoading ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                              ) : (
-                                "Aplicar"
-                              )}
-                            </Button>
-                          </div>
-                          {couponHint && (
-                            <p className="text-xs text-amber-600 dark:text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-lg p-2 leading-relaxed">
-                              💡 {couponHint}
-                            </p>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
+                    <CartCouponSection
+                      className="mx-4 mb-4"
+                      coupons={storeCoupons}
+                      subtotal={subtotal}
+                      activeCode={activeCouponCode}
+                      usableCoupon={usableCoupon}
+                      discount={discount}
+                      input={couponInput}
+                      loading={couponLoading}
+                      hint={couponHint}
+                      onInputChange={changeCouponInput}
+                      onActivate={activateCoupon}
+                      onApply={() => void applyCoupon()}
+                      onRemove={removeCoupon}
+                    />
                 </div>
               )}
             </div>
