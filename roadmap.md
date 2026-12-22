@@ -1,4 +1,6 @@
 # Fotos Pastelão Junin
+- [x] Gerar e revisar as 120 fotos individuais de pastéis conforme o manifesto e aplicar exclusivamente ao Pastelão Junin.
+- [x] Aplicar a foto genérica de crepe conforme crepe.json aos 33 produtos de crepe.
 - [x] Aplicar foto de crepe da página 99Food aos 32 crepes.
 - [x] Copiar 13 fotos correspondentes disponíveis de bebidas e sucos do Restaurante O Nêgo e conferir no cardápio.
 - [ ] Copiar fotos de Fanta Laranja, Fanta Uva e Guaraná lata 350ml — endereços da origem bloqueiam download; depende de imagens acessíveis.
