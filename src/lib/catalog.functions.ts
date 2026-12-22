@@ -83,7 +83,7 @@ export const getCatalog = createServerFn({ method: "POST" })
       rating_count = rRows.length;
       rating_avg = Math.round((sum / rating_count) * 10) / 10;
     }
-    const tenantWithEffectivePlan = { ...tenantRow, rating_avg, rating_count, plan } as DbTenant;
+    const tenantWithEffectivePlan = { ...tenantRow, rating_avg, rating_count, plan } as unknown as DbTenant;
 
     if (blocked) {
       return { tenant: tenantWithEffectivePlan, categories: [], products: [], pizzaSizes: [], pizzaDoughs: [], pizzaCrusts: [], blocked: true };
